@@ -61,7 +61,7 @@ const EN = {
   'Resultados ainda não publicados:': 'Results not published yet:', ' você vê apenas as suas próprias decisões e comentários.': ' you see only your own decisions and comments.',
 
   // senha
-  'Alterar senha': 'Change password', 'Senha atual': 'Current password', 'Nova senha': 'New password', 'Mínimo de 10 caracteres.': 'At least 10 characters.', 'Senha alterada.': 'Password changed.',
+  'Alterar senha': 'Change password', 'Senha atual': 'Current password', 'Nova senha': 'New password', 'Mínimo de 8 caracteres.': 'At least 8 characters.', 'Senha alterada.': 'Password changed.',
 
   // início
   'Suas revisões': 'Your reviews', 'Como admin master, você vê e administra todas.': 'As master admin, you see and manage all of them.',
@@ -222,9 +222,9 @@ const EN = {
   // mensagens do servidor
   'Acesso restrito ao administrador desta revisão.': 'Restricted to this review’s administrator.', 'Acesso restrito ao admin master.': 'Restricted to the master admin.',
   'A descrição passa de 4000 caracteres.': 'The description exceeds 4000 characters.', 'Algum artigo não está mais disponível. Atualize a lista.': 'Some article is no longer available. Refresh the list.',
-  'A nova senha deve ter ao menos 10 caracteres.': 'The new password must have at least 10 characters.', 'Apenas o administrador da revisão pode agir em nome de outro usuário.': 'Only the review’s administrator can act on behalf of another user.',
+  'A nova senha deve ter ao menos 8 caracteres.': 'The new password must have at least 8 characters.', 'Apenas o administrador da revisão pode agir em nome de outro usuário.': 'Only the review’s administrator can act on behalf of another user.',
   'A revisão precisa de pelo menos um administrador. Promova outra pessoa antes.': 'The review needs at least one administrator. Promote someone else first.',
-  'Artigo não encontrado.': 'Article not found.', 'A senha deve ter ao menos 10 caracteres.': 'The password must have at least 10 characters.',
+  'Artigo não encontrado.': 'Article not found.', 'A senha deve ter ao menos 8 caracteres.': 'The password must have at least 8 characters.',
   'Cada critério precisa de um texto curto de até 60 caracteres.': 'Each criterion needs a short text of up to 60 characters.', 'Código de motivo inválido.': 'Invalid reason code.',
   'Comentário não encontrado.': 'Comment not found.', 'Comentário vazio ou longo demais.': 'Comment empty or too long.', 'Comentário vazio ou longo demais (máx. 4000 caracteres).': 'Comment empty or too long (max. 4000 characters).',
   'Decisão inválida.': 'Invalid decision.', 'Dê um nome à revisão (3 a 200 caracteres).': 'Give the review a name (3 to 200 characters).', 'Envie até 80 critérios.': 'Send up to 80 criteria.',

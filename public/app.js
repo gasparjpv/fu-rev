@@ -377,7 +377,7 @@ async function logout() { try { await api('/api/logout', { method: 'POST', body:
 async function changePassword() {
   const cur = el('input', { type: 'password', autocomplete: 'current-password' });
   const nw = el('input', { type: 'password', autocomplete: 'new-password' });
-  const r = await dialog('Alterar senha', [field('Senha atual', cur), field('Nova senha', nw, 'Mínimo de 10 caracteres.')],
+  const r = await dialog('Alterar senha', [field('Senha atual', cur), field('Nova senha', nw, 'Mínimo de 8 caracteres.')],
     [{ label: 'Cancelar', value: false }, { label: 'Salvar', value: true, cls: 'pri' }]);
   if (!r) return;
   try { await api('/api/me/password', { method: 'POST', body: { current: cur.value, new: nw.value } }); toast('Senha alterada.'); } catch (e) { toast(e.message, true); }
@@ -1211,7 +1211,7 @@ async function drawPeople(box) {
     el('h3', { class: 'sub' }, 'Adicionar pessoa'),
     el('div', { class: 'formgrid' }, field('Usuário', nu.username), field('Papel', nu.role), el('label', { class: 'chk', for: 'ntb' }, nu.tb, 'Desempate')),
     el('details', { class: 'leg' }, el('summary', null, 'A pessoa ainda não tem conta? Crie aqui'),
-      el('div', { class: 'formgrid' }, field('Nome completo', nu.name), field('Senha inicial', nu.password, 'Mínimo de 10 caracteres.'))),
+      el('div', { class: 'formgrid' }, field('Nome completo', nu.name), field('Senha inicial', nu.password, 'Mínimo de 8 caracteres.'))),
     el('div', { class: 'row' }, add));
 }
 

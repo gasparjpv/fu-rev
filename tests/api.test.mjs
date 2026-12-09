@@ -352,6 +352,15 @@ test('excluir revisão: só admin, exige o nome, apaga tudo e mantém o log', as
   assert.equal((await j.req('GET', R1)).status, 200, 'as outras revisões seguem intactas');
 });
 
+test('senha: mínimo de 8 caracteres', async () => {
+  const j = await as('joao');
+  assert.equal((await j.req('POST', '/api/admin/users', { username: 'curta7', name: 'Sete', password: '1234567' })).status, 400);
+  assert.equal((await j.req('POST', '/api/admin/users', { username: 'curta8', name: 'Oito', password: '12345678' })).status, 200);
+  pw.curta8 = '12345678'; const c = await as('curta8');
+  assert.equal((await c.req('POST', '/api/me/password', { current: '12345678', new: '1234567' })).status, 400);
+});
+
+
 test('limite de tentativas de login', async () => {
   const c = new Client(); let last;
   for (let i = 0; i < 10; i++) last = await c.req('POST', '/api/login', { username: 'ninguem', password: 'x' });

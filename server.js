@@ -244,7 +244,7 @@ async function createAccount({ username, name, password, master = false }) {
   username = String(username || '').trim(); name = String(name || '').trim(); password = String(password || '');
   if (!USERNAME_RE.test(username)) throw bad('Usuário: 3–32 caracteres (letras, números, ponto, hífen, sublinhado).');
   if (!name || name.length > 80) throw bad('Informe o nome (até 80 caracteres).');
-  if (password.length < 10 || password.length > 200) throw bad('A senha deve ter ao menos 10 caracteres.');
+  if (password.length < 8 || password.length > 200) throw bad('A senha deve ter ao menos 8 caracteres.');
   if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) throw new HttpError(409, 'Esse usuário já existe.');
   const hash = await hashPassword(password);
   return Number(db.prepare('INSERT INTO users(username,name,master,active,pass_hash,created_at) VALUES(?,?,?,1,?,?)').run(username, name, master ? 1 : 0, hash, now()).lastInsertRowid);
@@ -340,7 +340,7 @@ route('POST', '/api/me/password', { auth: true }, async (c) => {
   const cur = String(c.body.current || ''), nw = String(c.body.new || '');
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(c.user.id);
   if (!(await verifyPassword(cur, u.pass_hash))) throw new HttpError(403, 'Senha atual incorreta.');
-  if (nw.length < 10 || nw.length > 200) throw bad('A nova senha deve ter ao menos 10 caracteres.');
+  if (nw.length < 8 || nw.length > 200) throw bad('A nova senha deve ter ao menos 8 caracteres.');
   db.prepare('UPDATE users SET pass_hash=? WHERE id=?').run(await hashPassword(nw), u.id);
   addLog({ actor: u.id, action: 'senha_alterada' });
   return { ok: true };
@@ -828,7 +828,7 @@ route('PATCH', `/api/admin/users/${ID}`, { auth: true, master: true }, async (c)
   let hash = null;
   if (b.password !== undefined && b.password !== '') {
     const pw = String(b.password);
-    if (pw.length < 10 || pw.length > 200) throw bad('A senha deve ter ao menos 10 caracteres.');
+    if (pw.length < 8 || pw.length > 200) throw bad('A senha deve ter ao menos 8 caracteres.');
     hash = await hashPassword(pw);
   }
   tx(() => {
