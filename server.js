@@ -92,6 +92,22 @@ function createSession(res, userId) {
 }
 function clearCookie(res) { res.setHeader('Set-Cookie', `sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${COOKIE_SECURE ? '; Secure' : ''}`); }
 
+// Navegador e sistema, de forma resumida, para o registro de acessos (ex.: "Chrome · Windows").
+function device(req) {
+  const ua = String(req.headers['user-agent'] || '');
+  const b = /Edg\//.test(ua) ? 'Edge' : /OPR\/|Opera/.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\/|CriOS/.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  const o = /Windows/.test(ua) ? 'Windows' : /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
+  return [b, o].filter(Boolean).join(' · ') || 'Outro';
+}
+const VISIT_GAP = 30 * 60 * 1000;   // nova "visita" no log depois de 30 min sem usar o sistema
+// Marca o uso da conta; se ela estava parada há mais de 30 min, registra uma visita (a sessão dura dias).
+function touch(u, req) {
+  const t = Date.now(), last = u.last_seen ? Date.parse(u.last_seen) : 0;
+  if (t - last < 60 * 1000) return;
+  db.prepare('UPDATE users SET last_seen=? WHERE id=?').run(new Date(t).toISOString(), u.id);
+  if (t - last > VISIT_GAP) addLog({ actor: u.id, action: 'acesso', detail: { ip: clientIp(req), disp: device(req) } });
+}
+
 function authUser(req) {
   const tok = parseCookies(req.headers.cookie).sid;
   if (!tok) return null;
@@ -101,6 +117,7 @@ function authUser(req) {
   if (s.expires_at < Date.now() || !s.active) { db.prepare('DELETE FROM sessions WHERE token_hash=?').run(th); return null; }
   if (s.expires_at - Date.now() < SESSION_MS / 2) db.prepare('UPDATE sessions SET expires_at=? WHERE token_hash=?').run(Date.now() + SESSION_MS, th);
   const { pass_hash, expires_at, ...u } = s;
+  touch(u, req);
   return u;
 }
 
@@ -331,11 +348,12 @@ route('POST', '/api/login', { auth: false }, async (c) => {
   const ok = u && u.active && await verifyPassword(password, u.pass_hash);
   if (!ok) {
     noteFail(k1); noteFail(k2 + '#ip');
-    addLog({ action: 'login_falhou', detail: { usuario: username, ip: c.ip } });
+    addLog({ action: 'login_falhou', detail: { usuario: username, ip: c.ip, disp: device(c.req) } });
     throw new HttpError(401, 'Usuário ou senha incorretos.');
   }
   createSession(c.res, u.id);
-  addLog({ actor: u.id, action: 'login', detail: { ip: c.ip } });
+  db.prepare('UPDATE users SET last_seen=? WHERE id=?').run(now(), u.id);
+  addLog({ actor: u.id, action: 'login', detail: { ip: c.ip, disp: device(c.req) } });
   return { user: publicUser(u) };
 });
 
@@ -343,6 +361,7 @@ route('POST', '/api/logout', { auth: true }, (c) => {
   const tok = parseCookies(c.req.headers.cookie).sid;
   if (tok) db.prepare('DELETE FROM sessions WHERE token_hash=?').run(sha(tok));
   clearCookie(c.res);
+  addLog({ actor: c.user.id, action: 'logout', detail: { ip: c.ip, disp: device(c.req) } });
   return { ok: true };
 });
 
@@ -892,6 +911,55 @@ route('PATCH', `/api/admin/users/${ID}`, { auth: true, master: true }, async (c)
   });
   return { ok: true };
 });
+/* ----- acessos: entradas, visitas, saídas e senhas ----- */
+// O admin master vê todas as contas; o admin de uma revisão vê só as pessoas dessa revisão.
+const ACCESS_ACTIONS = ['login', 'acesso', 'logout', 'login_falhou', 'senha_alterada', 'senha_redefinida'];
+// "De quem" é o evento: na senha errada e na senha redefinida, a pessoa está no detalhe; nos demais, é quem agiu.
+const SUBJ = `CASE WHEN l.action IN ('login_falhou','senha_redefinida') THEN json_extract(l.detail,'$.usuario') ELSE ua.username END`;
+function accessScope(c) {
+  const rid = Number(c.query.get('review'));
+  if (rid) {
+    const ax = access(c.user, rid); needAdmin(ax);
+    return { rid, users: db.prepare('SELECT u.id,u.username,u.name,u.active,u.must_change,u.last_seen,m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.review_id=? ORDER BY u.name').all(rid) };
+  }
+  if (!c.user.master) throw new HttpError(403, 'Só o admin master vê os acessos de todas as contas.');
+  return { rid: null, users: db.prepare('SELECT id,username,name,active,must_change,last_seen,master FROM users ORDER BY name').all() };
+}
+function accessQuery(c, sc) {
+  const q = c.query, where = [`l.action IN (${ACCESS_ACTIONS.map(() => '?').join(',')})`], args = [...ACCESS_ACTIONS];
+  const names = sc.users.map(u => u.username.toLowerCase());
+  if (sc.rid) { where.push(`lower(${SUBJ}) IN (${names.map(() => '?').join(',') || "''"})`); args.push(...names); }
+  if (q.get('user')) { where.push(`lower(${SUBJ})=?`); args.push(q.get('user').toLowerCase()); }
+  if (q.get('type')) { where.push('l.action=?'); args.push(q.get('type')); }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(q.get('from') || '')) { where.push('l.ts>=?'); args.push(q.get('from')); }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(q.get('to') || '')) { where.push('l.ts<?'); args.push(new Date(Date.parse(q.get('to')) + 86400000).toISOString().slice(0, 10)); }
+  return { base: `FROM log l LEFT JOIN users ua ON ua.id=l.actor_id WHERE ${where.join(' AND ')}`, args };
+}
+const accessRow = (r) => { const d = JSON.parse(r.detail); return { id: r.id, ts: r.ts, action: r.action, username: r.subj, by: r.action === 'senha_redefinida' ? r.actor : null, ip: d.ip || '', disp: d.disp || '' }; };
+const ACCESS_COLS = `l.id,l.ts,l.action,l.detail,${SUBJ} AS subj,ua.name AS actor`;
+route('GET', '/api/access', { auth: true }, (c) => {
+  const sc = accessScope(c), { base, args } = accessQuery(c, sc), q = c.query;
+  const limit = Math.min(Math.max(Number(q.get('limit')) || 100, 1), 500), offset = Math.max(Number(q.get('offset')) || 0, 0);
+  const total = db.prepare(`SELECT COUNT(*) n ${base}`).get(...args).n;
+  const rows = db.prepare(`SELECT ${ACCESS_COLS} ${base} ORDER BY l.id DESC LIMIT ? OFFSET ?`).all(...args, limit, offset).map(accessRow);
+  // Resumo por pessoa: último uso, entradas e visitas nos últimos 30 dias e senhas erradas.
+  const since = new Date(Date.now() - 30 * 86400000).toISOString();
+  const cnt = db.prepare(`SELECT lower(${SUBJ}) AS who, SUM(l.action IN ('login','acesso')) AS visits, SUM(l.action='login_falhou') AS fails
+    FROM log l LEFT JOIN users ua ON ua.id=l.actor_id WHERE l.ts>=? AND l.action IN ('login','acesso','login_falhou') GROUP BY who`).all(since);
+  const by = new Map(cnt.map(r => [r.who, r]));
+  const people = sc.users.map(u => { const k = by.get(u.username.toLowerCase()) || {};
+    return { username: u.username, name: u.name, role: u.role || null, master: !!u.master, active: !!u.active, mustChange: !!u.must_change, lastSeen: u.last_seen, visits: k.visits || 0, fails: k.fails || 0 }; });
+  return { total, rows, people };
+});
+route('GET', '/api/access.csv', { auth: true }, (c) => {
+  const sc = accessScope(c), { base, args } = accessQuery(c, sc);
+  const name = new Map(sc.users.map(u => [u.username.toLowerCase(), u.name]));
+  const rows = db.prepare(`SELECT ${ACCESS_COLS} ${base} ORDER BY l.id`).all(...args).map(accessRow);
+  const file = sc.rid ? 'acessos-' + fileSafe(db.prepare('SELECT name FROM reviews WHERE id=?').get(sc.rid).name) + '.csv' : 'acessos-todas-as-contas.csv';
+  return { __raw: csv([['data_hora_utc', 'usuário', 'nome', 'evento', 'feito_por', 'ip', 'navegador'],
+    ...rows.map(r => [r.ts, r.username || '', name.get(String(r.username || '').toLowerCase()) || '', r.action, r.by || '', r.ip, r.disp])]), type: 'text/csv; charset=utf-8', name: file };
+});
+
 route('GET', '/api/admin/export/log.csv', { auth: true, master: true }, () => ({ __raw: logCsv(db.prepare(LOG_SQL + ' ORDER BY l.id').all()), type: 'text/csv; charset=utf-8', name: 'log-completo.csv' }));
 
 /* ---------- servidor ---------- */

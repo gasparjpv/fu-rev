@@ -377,6 +377,35 @@ test('chaves de API: só o admin grava, ficam cifradas e nunca voltam ao navegad
   assert.equal(rm.keys.find(k => k.provider === 'openalex').set, false);
 });
 
+test('acessos: admin da revisão vê só as pessoas dela; admin master vê todas as contas', async () => {
+  const d = await as('daniel'); const j = await as('joao'); const a = await as('artur');
+  const rid = (await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.name === 'Revisão do Daniel').id;
+  assert.equal((await new Client().req('POST', '/api/login', { username: 'artur', password: 'errada-123' })).status, 401);
+  assert.equal((await new Client().req('POST', '/api/login', { username: 'fantasma', password: 'errada-123' })).status, 401);
+  const tmp = await as('orientador'); assert.equal((await tmp.req('POST', '/api/logout')).status, 200);
+  const r = await d.req('GET', '/api/access?review=' + rid);
+  assert.equal(r.status, 200);
+  const mem = (await d.req('GET', '/api/reviews/' + rid + '/members')).json.members.map(m => m.username).sort();
+  assert.deepEqual(r.json.people.map(p => p.username).sort(), mem, 'só as pessoas da revisão');
+  assert.ok(r.json.rows.every(x => mem.includes(x.username)), 'nada de quem está fora da revisão');
+  assert.ok(!r.json.rows.some(x => x.username === 'fantasma'));
+  assert.ok(r.json.rows.some(x => x.action === 'login_falhou' && x.username === 'artur'), 'senha errada de um membro aparece');
+  assert.ok(r.json.rows.some(x => x.action === 'logout' && x.username === 'orientador'), 'saída aparece');
+  assert.ok(r.json.rows.some(x => x.action === 'login' && x.ip && x.disp));
+  assert.ok(r.json.people.find(p => p.username === 'artur').fails >= 1);
+  const only = await d.req('GET', '/api/access?review=' + rid + '&user=artur&type=login_falhou');
+  assert.ok(only.json.total >= 1 && only.json.rows.every(x => x.username === 'artur' && x.action === 'login_falhou'));
+  assert.equal((await d.req('GET', '/api/access?review=' + rid + '&from=2999-01-01')).json.total, 0, 'filtro de data');
+  assert.equal((await d.req('GET', '/api/access')).status, 403, 'todas as contas: só o admin master');
+  assert.equal((await a.req('GET', '/api/access?review=' + R1.split('/').pop())).status, 403, 'revisor não vê acessos');
+  const all = await j.req('GET', '/api/access?type=login_falhou');
+  assert.equal(all.status, 200);
+  assert.ok(all.json.rows.some(x => x.username === 'fantasma'), 'master vê até usuário inexistente');
+  assert.ok(all.json.people.length >= 4);
+  const csvr = await d.req('GET', '/api/access.csv?review=' + rid);
+  assert.equal(csvr.status, 200); assert.match(csvr.text, /data_hora_utc,usuário,nome,evento/);
+});
+
 test('excluir revisão: só admin, exige o nome, apaga tudo e mantém o log', async () => {
   const d = await as('daniel'); const j = await as('joao'); const v = await as('orientador');
   const rev = (await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.name === 'Revisão do Daniel'), R = '/api/reviews/' + rev.id;

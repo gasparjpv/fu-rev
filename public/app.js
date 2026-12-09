@@ -31,7 +31,10 @@ const ACTION = {
   importacao: 'Importação (Rayyan)', importacao_bib: 'Importação BibTeX', duplicado_marcado: 'Marcado como duplicado', duplicado_desfeito: 'Duplicado restaurado',
   nao_duplicado: 'Não são duplicados', publicacao: 'Publicação', despublicacao: 'Despublicação', revisao_criada: 'Revisão criada', revisao_alterada: 'Revisão alterada',
   criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI', chaves_api: 'Chaves de API alteradas',
+  usuario_alterado: 'Conta alterada', senha_redefinida: 'Senha redefinida',
 };
+// Eventos de acesso (aba Acessos do log e página Contas).
+const ACCESS = { login: 'Entrou com a senha', acesso: 'Voltou ao sistema', logout: 'Saiu', login_falhou: 'Senha incorreta', senha_alterada: 'Criou ou trocou a senha', senha_redefinida: 'Senha redefinida' };
 const PUBLIC_ACTIONS = ['decisao', 'comentario_criado', 'comentario_editado', 'comentario_removido', 'importacao'];
 const PAGE = 30;
 const FILTERS = () => ({ q: '', mine: 'all', code: '', queue: false, status: '', reveal: false });
@@ -938,6 +941,14 @@ async function loadLog(reset) {
   L.rows = reset ? r.rows : L.rows.concat(r.rows); L.total = r.total;
 }
 function viewLog(main) {
+  const tab = S.logTab || 'alteracoes';
+  main.append(el('div', { class: 'row logtabs' }, seg([['alteracoes', 'Alterações'], ['acessos', 'Acessos']], () => tab, v => { S.logTab = v; render(); })));
+  if (tab === 'acessos') {
+    const box = el('div');
+    main.append(el('p', { class: 'meta' }, 'Entradas, visitas, saídas e trocas de senha das pessoas desta revisão. Uma nova visita é registrada quando a pessoa volta depois de 30 minutos sem usar o sistema.'), box);
+    accessPanel(box, { review: String(S.rid) });
+    return;
+  }
   const L = S.log;
   const tbody = el('tbody'); const count = el('div', { class: 'count' }); const more = el('div', { class: 'row' });
   const draw = () => {
@@ -964,6 +975,58 @@ function viewLog(main) {
     el('div', { class: 'toolbar' }, el('div', { class: 'filters' }, el('div', { class: 'f grow' }, el('label', null, 'Busca'), q), el('div', { class: 'f' }, el('label', null, 'Pessoa'), us), el('div', { class: 'f' }, el('label', null, 'Ação'), as))),
     el('p', { class: 'meta' }, note),
     count, el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Data e hora', 'Quem', 'Ação', 'Artigo', 'Detalhe'].map(h => el('th', null, h)))), tbody)), more);
+  reload();
+}
+
+// Acessos: resumo por pessoa e lista filtrável. scope = { review: id } (admin da revisão) ou {} (admin master: todas as contas).
+function accessPanel(box, scope) {
+  const f = { user: '', type: '', from: '', to: '' };
+  let rows = [], total = 0, people = [];
+  const nameOf = (u) => { const p = people.find(x => x.username.toLowerCase() === String(u || '').toLowerCase()); return p ? p.name : null; };
+  const params = (extra) => { const p = new URLSearchParams({ ...scope, ...extra }); for (const [k, v] of Object.entries(f)) if (v) p.set(k, v); return p; };
+  const load = async (reset) => {
+    const r = await api('/api/access?' + params({ limit: '100', offset: reset ? '0' : String(rows.length) }));
+    rows = reset ? r.rows : rows.concat(r.rows); total = r.total; people = r.people;
+  };
+  const sumBody = el('tbody'), evBody = el('tbody'), count = el('div', { class: 'count' }), more = el('div', { class: 'row' });
+  const us = el('select', { 'aria-label': 'Pessoa' });
+  const ty = el('select', { 'aria-label': 'Evento' }, el('option', { value: '' }, 'Todos'), Object.entries(ACCESS).map(([k, n]) => el('option', { value: k }, n)));
+  const from = el('input', { type: 'date', 'aria-label': 'De' }), to = el('input', { type: 'date', 'aria-label': 'Até' });
+  const csvLink = el('a', { class: 'btn', download: '' }, 'Baixar acessos (CSV)');
+  const status = (p) => !p.active ? 'Conta desativada' : p.mustChange ? 'Ainda não criou a própria senha' : p.lastSeen ? '' : 'Nunca entrou';
+  const draw = () => {
+    const keep = us.value;
+    put(us, el('option', { value: '' }, 'Todas'), people.map(p => el('option', { value: p.username }, p.name + ' (' + p.username + ')')));
+    us.value = keep || f.user;
+    put(sumBody, people.map(p => el('tr', null,
+      el('td', null, el('button', { type: 'button', class: 'linkbtn', title: t('Ver só os acessos de {nome}', { nome: p.name }), onclick: () => { f.user = p.username; us.value = p.username; reload(); } }, p.name), el('div', { class: 'meta' }, p.username)),
+      el('td', { class: 'nw' }, p.lastSeen ? fmt(p.lastSeen) : '—'),
+      el('td', { class: 'nw' }, String(p.visits)),
+      el('td', { class: 'nw' + (p.fails ? ' warnnum' : '') }, String(p.fails)),
+      el('td', null, el('span', { class: 'meta' }, status(p))))));
+    count.textContent = t('{a} de {b} registros', { a: rows.length, b: total });
+    put(evBody, rows.map(r => el('tr', null,
+      el('td', { class: 'nw' }, fmt(r.ts)),
+      el('td', null, nameOf(r.username) || r.username || '—', el('div', { class: 'meta' }, r.username ? (nameOf(r.username) ? r.username : t('usuário inexistente')) : '')),
+      el('td', { class: r.action === 'login_falhou' ? 'warnnum' : null }, ACCESS[r.action] || r.action, r.by ? el('div', { class: 'meta' }, t('por {nome}', { nome: r.by })) : null),
+      el('td', null, r.disp || '—'),
+      el('td', { class: 'nw' }, r.ip || '—'))));
+    put(more, rows.length < total ? el('button', { class: 'btn', type: 'button', onclick: async () => { try { await load(false); draw(); } catch (e) { toast(e.message, true); } } }, 'Carregar mais') : null);
+    csvLink.href = '/api/access.csv?' + params({});
+  };
+  const reload = async () => { try { await load(true); draw(); } catch (e) { put(box, el('p', { class: 'err' }, e.message)); } };
+  us.addEventListener('change', () => { f.user = us.value; reload(); });
+  ty.addEventListener('change', () => { f.type = ty.value; reload(); });
+  from.addEventListener('change', () => { f.from = from.value; reload(); });
+  to.addEventListener('change', () => { f.to = to.value; reload(); });
+  put(box,
+    el('h3', { class: 'sub' }, 'Por pessoa'),
+    el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Pessoa', 'Último uso', 'Visitas (30 dias)', 'Senha incorreta (30 dias)', 'Situação'].map(h => el('th', null, h)))), sumBody)),
+    el('h3', { class: 'sub' }, 'Registro de acessos'),
+    el('div', { class: 'toolbar' }, el('div', { class: 'filters' },
+      el('div', { class: 'f' }, el('label', null, 'Pessoa'), us), el('div', { class: 'f' }, el('label', null, 'Evento'), ty),
+      el('div', { class: 'f' }, el('label', null, 'De'), from), el('div', { class: 'f' }, el('label', null, 'Até'), to), csvLink)),
+    count, el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Data e hora', 'Pessoa', 'Evento', 'Navegador', 'IP'].map(h => el('th', null, h)))), evBody)), more);
   reload();
 }
 
@@ -1329,12 +1392,15 @@ async function viewUsers(main) {
       main.replaceChildren(); viewUsers(main);
     } catch (e) { toast(e.message, true); }
   } }, 'Criar conta');
+  const acc = el('div'); accessPanel(acc, {});
   main.append(
     el('div', { class: 'pagehead' }, el('div', null, el('h2', null, 'Contas'), el('p', null, 'Todas as contas do sistema. O papel de cada pessoa é definido dentro de cada revisão.'))),
     el('div', { class: 'panel' }, el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Nome', 'Admin master', 'Ativa', 'Revisões', ''].map(h => el('th', null, h)))), el('tbody', null, rows))),
       el('p', { class: 'meta' }, 'Desativar uma conta encerra as sessões dela; o histórico permanece. Admins master veem e administram todas as revisões.')),
     el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Nova conta'),
       el('div', { class: 'formgrid' }, field('Usuário', nu.username), field('Nome', nu.name), field('Senha inicial', nu.password), el('label', { class: 'chk', for: 'nms' }, nu.master, 'Admin master'), create)),
+    el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Acessos de todas as contas'),
+      el('p', { class: 'meta' }, 'Entradas, visitas, saídas e trocas de senha de todas as contas do sistema, inclusive tentativas com usuários que não existem.'), acc),
     el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Log completo'),
       el('div', { class: 'row' }, el('a', { class: 'btn', href: '/api/admin/export/log.csv', download: '' }, 'Baixar log de todas as revisões (CSV)')),
       el('p', { class: 'meta' }, 'Inclui acessos e alterações de contas.')));

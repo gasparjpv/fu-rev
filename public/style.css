@@ -122,7 +122,11 @@ main.wrap{padding-top:26px;padding-bottom:64px}
 .btn.danger:hover{color:#fff;filter:brightness(.92)}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .btn.sm{padding:4px 12px;min-height:32px;font-size:13.5px;border-radius:var(--r-sm)}
-input[type=text],input[type=search],input[type=password],input[type=email],select,textarea{font:inherit;font-size:15px;color:var(--ink);background:var(--surface);border:1.5px solid var(--line-2);border-radius:var(--r-sm);padding:8px 12px;min-width:0;min-height:40px;transition:border-color .15s}
+input[type=text],input[type=search],input[type=password],input[type=email],input[type=date],select,textarea{font:inherit;font-size:15px;color:var(--ink);background:var(--surface);border:1.5px solid var(--line-2);border-radius:var(--r-sm);padding:8px 12px;min-width:0;min-height:40px;transition:border-color .15s}
+td.warnnum{color:var(--err);font-weight:700}
+.linkbtn{font:inherit;font-weight:600;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px}
+.linkbtn:hover{text-decoration-color:currentColor}
+.logtabs{margin-bottom:12px}
 input[readonly]{background:var(--soft);color:var(--ink2);border-style:dashed;cursor:default}
 input:hover,select:hover,textarea:hover{border-color:var(--ink2)}
 select{padding-right:32px;appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--ink2) 50%),linear-gradient(135deg,var(--ink2) 50%,transparent 50%);background-position:calc(100% - 16px) 52%,calc(100% - 11px) 52%;background-size:5px 5px;background-repeat:no-repeat}

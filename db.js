@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS users(
   active INTEGER NOT NULL DEFAULT 1,
   pass_hash TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  must_change INTEGER NOT NULL DEFAULT 0
+  must_change INTEGER NOT NULL DEFAULT 0,
+  last_seen TEXT
 );
 CREATE TABLE IF NOT EXISTS sessions(
   token_hash TEXT PRIMARY KEY,
@@ -208,6 +209,11 @@ migrate();
 if (!columns('users').includes('must_change')) {
   db.exec('ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0');
   db.exec("UPDATE users SET must_change=1 WHERE master=0 AND id NOT IN (SELECT actor_id FROM log WHERE action='senha_alterada' AND actor_id IS NOT NULL)");
+}
+// Último momento em que a conta usou o sistema (atualizado com folga de um minuto).
+if (!columns('users').includes('last_seen')) {
+  db.exec('ALTER TABLE users ADD COLUMN last_seen TEXT');
+  db.exec("UPDATE users SET last_seen=(SELECT MAX(ts) FROM log WHERE log.actor_id=users.id AND log.action='login')");
 }
 db.exec('PRAGMA foreign_keys=ON');
 
