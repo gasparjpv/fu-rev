@@ -427,7 +427,10 @@ test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async
   const decide = (u, aid, dec, extra = {}) => u.req('PUT', '/api/articles/' + aid + '/decision', { dec, codes: [], ...extra });
   for (const u of [d, a]) { await decide(u, ids[0], 'I'); await decide(u, ids[1], 'M'); await decide(u, ids[2], 'E'); }
   let rv = (await j.req('GET', R)).json;
-  assert.equal(rv.review.stage, 1); assert.deepEqual(rv.next, { num: 2, articles: 1 }, 'só o incluído passa sozinho');
+  assert.equal(rv.review.stage, 1); assert.deepEqual(rv.next, { num: 2, articles: 1, tiebreaks: 0 }, 'só o incluído passa sozinho');
+  await decide(a, ids[2], 'M');
+  assert.equal((await j.req('GET', R)).json.next.tiebreaks, 1, 'talvez × excluir aguarda desempate');
+  await decide(a, ids[2], 'E');
   let arts = (await j.req('GET', R + '/articles')).json.articles;
   assert.deepEqual(arts.map(x => x.next.in), [true, false, false], 'talvez fica de fora até ser enviado');
   assert.equal((await d.req('GET', R + '/articles')).json.articles[0].next, undefined, 'revisor sem publicação não vê a seleção');
@@ -453,7 +456,7 @@ test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async
   rv = (await j.req('GET', R)).json;
   assert.equal(rv.review.stage, 2); assert.equal(rv.review.published, false, 'a etapa nova começa sem publicação');
   assert.deepEqual(rv.stages.map(x => [x.num, x.articles, x.published]), [[1, 3, true], [2, 2, false]]);
-  assert.deepEqual(rv.next, { num: 3, articles: 0 }, 'a síntese vem depois, ainda vazia');
+  assert.deepEqual(rv.next, { num: 3, articles: 0, tiebreaks: 0 }, 'a síntese vem depois, ainda vazia');
   // Etapa 2: só os escolhidos, sem decisões ainda.
   let s2 = (await d.req('GET', R + '/articles')).json;
   assert.equal(s2.stage, 2); assert.equal(s2.closed, false);
@@ -510,7 +513,7 @@ test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async
   assert.equal((await d.req('POST', '/api/articles/' + ids[0] + '/annotations', { page: 2, quote: 'Acurácia ≥ 90% & custo_baixo', note: 'Útil {na} discussão' })).status, 200);
   assert.equal((await j.req('GET', R + '/export/latex.zip?modelo=generico')).status, 409, 'só na síntese');
   assert.equal((await j.req('PATCH', R, { published: true })).status, 200);
-  assert.deepEqual((await j.req('GET', R)).json.next, { num: 3, articles: 1 });
+  assert.deepEqual((await j.req('GET', R)).json.next, { num: 3, articles: 1, tiebreaks: 0 });
   assert.deepEqual((await j.req('POST', R + '/stages', {})).json, { stage: 3, articles: 1 });
   assert.equal((await j.req('GET', R)).json.next, null, 'a síntese é a última etapa');
   assert.equal((await decide(d, ids[0], 'I', { stage: 3 })).status, 409, 'síntese sem decisões');

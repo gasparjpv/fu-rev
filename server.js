@@ -188,6 +188,8 @@ function stageStatuses(rid, stage, ids) {
   }
   return out;
 }
+// Quantos artigos da etapa ainda aguardam o desempate (aviso antes de encerrar a etapa).
+const pendingTiebreaks = (rid, stage) => [...stageStatuses(rid, stage, stageMembers(rid, stage)).values()].filter(s => s === 'aguardando_desempate').length;
 // Artigos marcados como "texto completo não obtido" numa etapa: ficam na etapa, mas fora da triagem.
 const notRetrieved = (rid, stage) => new Map(db.prepare('SELECT article_id,reason,user_id,ts FROM not_retrieved WHERE review_id=? AND stage=?').all(rid, stage).map(r => [r.article_id, r]));
 const picksOf = (rid, stage) => new Map(db.prepare('SELECT article_id,pick FROM stage_picks WHERE review_id=? AND stage=?').all(rid, stage).map(r => [r.article_id, r.pick]));
@@ -500,7 +502,7 @@ route('GET', `/api/reviews/${ID}`, { auth: true }, (c) => {
   return {
     review: { id: r.id, name: r.name, description: r.description, published: !!r.published, created_at: r.created_at, stage: r.stage },
     stages: Array.from({ length: r.stage }, (_, i) => ({ num: i + 1, articles: stageCount(r.id, i + 1), published: i + 1 < r.stage || !!r.published })),
-    next: ax.canAdmin && r.stage < MAX_STAGE ? { num: r.stage + 1, articles: stageCount(r.id, r.stage + 1) } : null,
+    next: ax.canAdmin && r.stage < MAX_STAGE ? { num: r.stage + 1, articles: stageCount(r.id, r.stage + 1), tiebreaks: pendingTiebreaks(r.id, r.stage) } : null,
     me: { role: ax.role, canAdmin: ax.canAdmin, canScreen: ax.canScreen, tiebreaker: ax.tiebreaker, canComment: ax.canScreen || ax.canAdmin },
     seesAll: ax.seesAll, criteria: criteriaOf(r.id), members: membersOf(r.id), screeners: screeners(r.id).map(s => s.id),
   };

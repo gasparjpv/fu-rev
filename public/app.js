@@ -469,9 +469,11 @@ function updNextNote() {
       : el('span', { class: 'meta' }, ' ' + t('Para iniciar, publique os resultados desta etapa em Configuração.'))));
 }
 async function startStage(nx) {
-  if (!(await confirmDlg(t('Iniciar {etapa}', { etapa: stageLabel(nx.num) }), nx.num === SYNTH
+  // Desempates pendentes: ao encerrar a etapa, esses artigos não passam e a decisão deles trava.
+  const pend = nx.tiebreaks ? t('Atenção: {n} ainda aguardam desempate. Se iniciar agora, eles não passam para a {etapa} e o desempate deles fica travado.', { n: plural(nx.tiebreaks, 'artigo', 'artigos'), etapa: stageLabel(nx.num) }) : '';
+  if (!(await confirmDlg(t('Iniciar {etapa}', { etapa: stageLabel(nx.num) }), [pend ? el('p', { class: 'warnbox' }, pend) : null, el('p', null, nx.num === SYNTH
     ? t('{n} artigos passam para a {etapa}. A etapa atual fica encerrada, com as decisões travadas. Na síntese não há decisões: todos veem os comentários e as anotações de todos, e o material segue para o Overleaf com o modelo de revista escolhido. Confirmar?', { n: nx.articles, etapa: stageLabel(nx.num) }) :
-    t('{n} artigos passam para a {etapa}. A etapa atual fica encerrada: as decisões dela ficam travadas e visíveis para todos, e artigos novos não podem mais ser importados. A nova etapa começa sem publicação: cada revisor vê só as próprias decisões. Confirmar?', { n: nx.articles, etapa: stageLabel(nx.num) }), 'Iniciar'))) return;
+    t('{n} artigos passam para a {etapa}. A etapa atual fica encerrada: as decisões dela ficam travadas e visíveis para todos, e artigos novos não podem mais ser importados. A nova etapa começa sem publicação: cada revisor vê só as próprias decisões. Confirmar?', { n: nx.articles, etapa: stageLabel(nx.num) }))], 'Iniciar'))) return;
   try { await api(R('/stages'), { method: 'POST', body: {} }); S.stage = nx.num; await reloadReview(); toast(t('{etapa} iniciada.', { etapa: stageLabel(nx.num) })); go('#/r/' + S.rid + '/triagem'); }
   catch (e) { toast(e.message, true); }
 }
