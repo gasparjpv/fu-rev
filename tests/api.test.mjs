@@ -164,6 +164,19 @@ test('membros: adicionar existente, criar conta, visualizador e último admin', 
   assert.equal((await d.req('DELETE', R + '/members/' + me.id)).status, 400);
   const art = mem.find(m => m.username === 'artur');
   assert.equal((await d.req('PATCH', R + '/members/' + art.id, { tiebreaker: true })).status, 200);
+  // Nome: o admin da revisão muda o nome dos membros; o usuário de acesso continua o mesmo.
+  const ori = mem.find(m => m.username === 'orientador');
+  assert.equal((await d.req('PATCH', R + '/members/' + ori.id, { name: '  ' })).status, 400);
+  assert.equal((await d.req('PATCH', R + '/members/' + ori.id, { name: 'Prof. Orientador' })).status, 200);
+  const ori2 = (await d.req('GET', R + '/members')).json.members.find(m => m.id === ori.id);
+  assert.equal(ori2.name, 'Prof. Orientador'); assert.equal(ori2.username, 'orientador'); assert.equal(ori2.role, 'viewer');
+  assert.equal((await v.req('GET', '/api/bootstrap')).json.user.name, 'Prof. Orientador');
+  // Conta de admin master: só um admin master renomeia.
+  assert.equal((await d.req('POST', R + '/members', { username: 'joao', role: 'viewer' })).status, 200);
+  const jm = (await d.req('GET', R + '/members')).json.members.find(m => m.username === 'joao');
+  assert.equal(jm.master, true);
+  assert.equal((await d.req('PATCH', R + '/members/' + jm.id, { name: 'Outro' })).status, 403);
+  assert.equal((await d.req('DELETE', R + '/members/' + jm.id)).status, 200);
 });
 
 const BIB_A = String.raw`

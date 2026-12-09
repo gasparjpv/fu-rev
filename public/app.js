@@ -1231,7 +1231,7 @@ async function drawPeople(box) {
   let data;
   try { data = await api(R('/members')); } catch (e) { box.replaceChildren(el('p', { class: 'err' }, e.message)); return; }
   const refresh = async (msg) => { if (msg) toast(msg); try { await reloadReview(); } catch (e) { toast(e.message, true); } drawPeople(box); };
-  const patch = async (id, body) => { try { await api(R('/members/' + id), { method: 'PATCH', body }); refresh('Papel atualizado.'); } catch (e) { toast(e.message, true); drawPeople(box); } };
+  const patch = async (id, body, ok = 'Papel atualizado.') => { try { await api(R('/members/' + id), { method: 'PATCH', body }); if (body.name) renamedSelf(id, body.name); refresh(ok); } catch (e) { toast(e.message, true); drawPeople(box); } };
   const rows = data.members.map(u => {
     const role = el('select', { 'aria-label': t('Papel de {nome}', { nome: u.name }) }, Object.entries(ROLE).map(([k, n]) => el('option', { value: k }, n))); role.value = u.role;
     role.addEventListener('change', () => patch(u.id, { role: role.value }));
@@ -1243,9 +1243,12 @@ async function drawPeople(box) {
       if (!(await confirmDlg(t('Remover {nome}', { nome: u.name }), t('{nome} deixa de ver esta revisão. As decisões e comentários já feitos ficam guardados no log, mas deixam de contar no consenso.', { nome: u.name }), 'Remover'))) return;
       try { await api(R('/members/' + u.id), { method: 'DELETE' }); refresh(t('{nome} saiu da revisão.', { nome: u.name })); if (u.id === S.user.id && !S.user.master) go('#/'); } catch (e) { toast(e.message, true); }
     } }, 'Remover');
+    const rn = u.master && !S.user.master ? null : el('button', { class: 'btn quiet sm', type: 'button', onclick: async () => {
+      const v = await askName(u); if (v) patch(u.id, { name: v }, 'Nome atualizado.');
+    } }, 'Editar nome');
     return el('tr', null, el('td', null, u.name, el('div', { class: 'meta' }, u.username + (u.active ? '' : t(' (conta desativada)')))), el('td', null, role),
       el('td', null, tb), el('td', null, u.role === 'admin' ? sc : el('span', { class: 'meta' }, u.role === 'reviewer' ? 'sim' : 'não')),
-      el('td', { class: 'nw' }, u.decisions + ' / ' + data.total), el('td', { class: 'nw' }, u.comments), el('td', null, rm));
+      el('td', { class: 'nw' }, u.decisions + ' / ' + data.total), el('td', { class: 'nw' }, u.comments), el('td', null, el('div', { class: 'row' }, rn, rm)));
   });
   const nu = { username: el('input', { type: 'text', autocapitalize: 'none', maxlength: '32', placeholder: 'ex.: maria.silva' }), role: el('select', null, Object.entries(ROLE).map(([k, n]) => el('option', { value: k }, n))),
     tb: el('input', { type: 'checkbox', id: 'ntb' }), name: el('input', { type: 'text', maxlength: '80' }), password: el('input', { type: 'text', value: randomPw(), autocomplete: 'off' }) };
@@ -1269,6 +1272,18 @@ async function drawPeople(box) {
     el('div', { class: 'row' }, add));
 }
 
+// Janela para mudar o nome de uma conta; o usuário de acesso aparece só para leitura. Devolve o novo nome ou null.
+async function askName(u) {
+  const nm = el('input', { type: 'text', value: u.name, maxlength: '80', autocomplete: 'off' });
+  const login = el('input', { type: 'text', value: u.username, readonly: '', tabindex: '-1' });
+  const ok = await dialog(t('Editar nome de {nome}', { nome: u.name }), [field('Usuário', login, 'O usuário de acesso não muda.'), field('Nome', nm)], [{ label: 'Cancelar', value: false }, { label: 'Salvar', value: true, cls: 'pri' }]);
+  const v = nm.value.trim();
+  if (!ok || v === u.name) return null;
+  if (!v) { toast(t('Informe um nome.'), true); return null; }
+  return v;
+}
+const renamedSelf = (id, v) => { if (id === S.user.id) S.user.name = v; };
+
 /* ---------- contas (admin master) ---------- */
 async function viewUsers(main) {
   let data;
@@ -1279,14 +1294,9 @@ async function viewUsers(main) {
   };
   const rows = data.users.map(u => {
     const rn = el('button', { class: 'btn sm', type: 'button', onclick: async () => {
-      const nm = el('input', { type: 'text', value: u.name, maxlength: '80', autocomplete: 'off' });
-      const login = el('input', { type: 'text', value: u.username, readonly: '', tabindex: '-1' });
-      const ok = await dialog(t('Editar nome de {nome}', { nome: u.name }), [field('Usuário', login, 'O usuário de acesso não muda.'), field('Nome', nm)], [{ label: 'Cancelar', value: false }, { label: 'Salvar', value: true, cls: 'pri' }]);
-      const v = nm.value.trim();
-      if (!ok || v === u.name) return;
-      if (!v) { toast(t('Informe um nome.'), true); return; }
+      const v = await askName(u); if (!v) return;
       await patch(u.id, { name: v }, 'Nome atualizado.');
-      if (u.id === S.user.id) { S.user.name = v; render(); }
+      if (u.id === S.user.id) { renamedSelf(u.id, v); render(); }
     } }, 'Editar nome');
     const ms = el('input', { type: 'checkbox', 'aria-label': 'Admin master' }); ms.checked = u.master; ms.addEventListener('change', () => patch(u.id, { master: ms.checked }));
     const ac = el('input', { type: 'checkbox', 'aria-label': 'Ativa' }); ac.checked = u.active; ac.addEventListener('change', () => patch(u.id, { active: ac.checked }));

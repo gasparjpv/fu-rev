@@ -443,7 +443,8 @@ route('GET', `/api/reviews/${ID}/members`, { auth: true }, (c) => {
   const rid = ax.r.id;
   const dec = new Map(db.prepare('SELECT d.user_id, COUNT(*) n FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL GROUP BY d.user_id').all(rid).map(r => [r.user_id, r.n]));
   const com = new Map(db.prepare('SELECT c.user_id, COUNT(*) n FROM comments c JOIN articles a ON a.id=c.article_id WHERE a.review_id=? GROUP BY c.user_id').all(rid).map(r => [r.user_id, r.n]));
-  return { members: membersOf(rid).map(m => ({ ...m, decisions: dec.get(m.id) || 0, comments: com.get(m.id) || 0 })), total: db.prepare('SELECT COUNT(*) n FROM articles WHERE review_id=? AND dup_of IS NULL').get(rid).n };
+  const masters = new Set(db.prepare('SELECT id FROM users WHERE master=1').all().map(r => r.id));
+  return { members: membersOf(rid).map(m => ({ ...m, master: masters.has(m.id), decisions: dec.get(m.id) || 0, comments: com.get(m.id) || 0 })), total: db.prepare('SELECT COUNT(*) n FROM articles WHERE review_id=? AND dup_of IS NULL').get(rid).n };
 });
 
 // Adiciona uma conta existente (pelo usuário) ou cria uma nova, se vierem nome e senha.
@@ -472,8 +473,18 @@ route('POST', `/api/reviews/${ID}/members`, { auth: true }, async (c) => {
 route('PATCH', `/api/reviews/${ID}/members/${ID}`, { auth: true }, (c) => {
   const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
   const rid = ax.r.id, uid = Number(c.params[1]), b = c.body;
-  const m = db.prepare('SELECT m.*, u.username FROM members m JOIN users u ON u.id=m.user_id WHERE m.review_id=? AND m.user_id=?').get(rid, uid);
+  const m = db.prepare('SELECT m.*, u.username, u.name, u.master FROM members m JOIN users u ON u.id=m.user_id WHERE m.review_id=? AND m.user_id=?').get(rid, uid);
   if (!m) throw new HttpError(404, 'Essa pessoa não participa desta revisão.');
+  // Nome da conta (o usuário de acesso não muda). Conta de admin master só um admin master renomeia.
+  if (b.name !== undefined) {
+    const name = String(b.name).trim();
+    if (!name || name.length > 80) throw bad('Nome inválido.');
+    if (m.master && !c.user.master) throw new HttpError(403, 'Só um admin master pode mudar o nome de um admin master.');
+    if (name !== m.name) {
+      db.prepare('UPDATE users SET name=? WHERE id=?').run(name, uid);
+      addLog({ actor: c.user.id, review: rid, action: 'usuario_alterado', detail: { usuario: m.username, mudancas: { name: { de: m.name, para: name } } } });
+    }
+  }
   const next = { role: m.role, tiebreaker: m.tiebreaker, screens: m.screens };
   if (b.role !== undefined) { if (!ROLES.has(b.role)) throw bad('Papel inválido.'); next.role = b.role; }
   if (b.tiebreaker !== undefined) next.tiebreaker = b.tiebreaker ? 1 : 0;
