@@ -61,8 +61,7 @@ test('antes de publicar, revisor só vê o que é seu', async () => {
   assert.ok(!a.some(x => x.queue), 'revisor comum não vê fila de desempate');
   assert.equal((await d.req('GET', R1 + '/members')).status, 403);
   assert.equal((await d.req('PUT', '/api/articles/1/decision', { dec: 'I', as: 1 })).status, 403, 'não pode agir em nome de outro');
-  const log = (await d.req('GET', R1 + '/log?limit=500')).json;
-  assert.ok(log.rows.length > 0 && log.rows.every(r => r.behalf === 'Daniel' || r.actor === 'Daniel'), 'log só dele');
+  assert.equal((await d.req('GET', R1 + '/log?limit=500')).status, 403, 'log é só do administrador');
 });
 
 test('Artur (desempate) vê a fila, mas não as decisões dos outros', async () => {
@@ -79,7 +78,7 @@ test('decisão grava, registra no log e valida códigos da revisão', async () =
   const r = await d.req('PUT', '/api/articles/2/decision', { dec: 'I', codes: ['I3', 'I1'] });
   assert.deepEqual(r.json, { changed: true, mine: { dec: 'I', codes: ['I1', 'I3'] } });
   assert.equal((await d.req('PUT', '/api/articles/2/decision', { dec: 'I', codes: ['I1', 'I3'] })).json.changed, false);
-  const l = (await d.req('GET', R1 + '/log?limit=1&action=decisao')).json.rows[0];
+  const l = (await (await as('joao')).req('GET', R1 + '/log?limit=1&action=decisao')).json.rows[0];
   assert.equal(l.actor, 'Daniel'); assert.equal(l.detail.para, 'I');
 });
 
@@ -229,7 +228,8 @@ test('visualizador: vê tudo sem publicar e não altera nada', async () => {
   assert.equal((await v.req('POST', '/api/articles/' + a[0].id + '/comments', { text: 'oi' })).status, 403);
   assert.equal((await v.req('GET', R + '/members')).status, 403);
   assert.equal((await v.req('GET', R1 + '/articles')).status, 404, 'não enxerga outra revisão');
-  assert.ok((await v.req('GET', R + '/log?limit=50')).json.rows.some(r => r.actor === 'Daniel'));
+  assert.equal((await v.req('GET', R + '/log?limit=50')).status, 403, 'visualizador não vê o log');
+  assert.ok((await d.req('GET', R + '/log?limit=50')).json.rows.some(r => r.actor === 'Daniel'), 'o admin da revisão vê');
 });
 
 test('admin master: contas e permissões globais', async () => {
@@ -296,10 +296,10 @@ test('ver como: o admin vê exatamente o que o membro vê, sem poder alterar nad
   const dan = (await j.req('GET', R1)).json.members.find(u => u.username === 'daniel');
   const art = (await j.req('GET', R1)).json.members.find(u => u.username === 'artur');
   const H = { 'X-View-As': String(dan.id) };
-  // mesmas permissões, mesmos artigos e mesmo log que o próprio Daniel recebe
+  // mesmas permissões e mesmos artigos que o próprio Daniel recebe; o log não existe para ele
   assert.deepEqual((await j.req('GET', R1, null, H)).json, (await d.req('GET', R1)).json);
   assert.deepEqual((await j.req('GET', R1 + '/articles', null, H)).json, (await d.req('GET', R1 + '/articles')).json);
-  assert.deepEqual((await j.req('GET', R1 + '/log', null, H)).json, (await d.req('GET', R1 + '/log')).json);
+  assert.equal((await j.req('GET', R1 + '/log', null, H)).status, 403);
   // nada de escrita, nem telas de administração
   const a1 = (await j.req('GET', R1 + '/articles')).json.articles[0];
   assert.equal((await j.req('PUT', '/api/articles/' + a1.id + '/decision', { dec: 'I', codes: [] }, H)).status, 403);

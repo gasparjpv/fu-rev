@@ -132,7 +132,7 @@ const EN = {
   'Decisões e comentários liberados para todos os revisores': 'Decisions and comments released to all reviewers', 'Cada revisor volta a ver apenas o que escolheu': 'Each reviewer again sees only their own choices',
   'Exportação do Rayyan (RIS + log de customizações)': 'Rayyan export (RIS + customization log)', 'Planilha CSV (Artigos da Revisão 05112026)': 'CSV spreadsheet (Artigos da Revisão 05112026)',
   '{a} de {b} registros': '{a} of {b} entries', 'Sistema': 'System', 'em nome de {nome}': 'on behalf of {nome}', 'Carregar mais': 'Load more', 'Pessoa': 'Person', 'Ação': 'Action',
-  'artigo, código ART, texto…': 'article, ART code, text…', 'Buscar no log': 'Search the log', 'Você vê todos os registros desta revisão.': 'You see every entry in this review.',
+  'artigo, código ART, texto…': 'article, ART code, text…', 'Buscar no log': 'Search the log', 'Você vê todos os registros desta revisão.': 'You see every entry in this review.', 'Você vê todos os registros desta revisão. Só administradores têm acesso ao log.': 'You see every entry in this review. Only administrators can access the log.',
   'Registros de decisões e comentários de todos os revisores.': 'Decision and comment entries from all reviewers.', 'Aqui aparecem só as suas alterações e as importações em seu nome.': 'Only your own changes and imports on your behalf appear here.',
   'Data e hora': 'Date and time', 'Quem': 'Who', 'Artigo': 'Article', 'Detalhe': 'Detail',
 

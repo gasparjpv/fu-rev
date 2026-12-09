@@ -32,9 +32,9 @@ O sistema guarda várias revisões ao mesmo tempo. Cada uma tem seus próprios a
 | Papel | Onde vale | O que faz |
 |---|---|---|
 | Admin master | o sistema todo | vê e administra todas as revisões; cria, desativa e redefine contas (aba Contas) |
-| Administrador | uma revisão | gerencia pessoas, critérios, importação, duplicados, publicação e CSVs; por padrão também faz triagem (dá para desmarcar) e pode atuar em nome de um revisor |
+| Administrador | uma revisão | gerencia pessoas, critérios, importação, duplicados, publicação e CSVs; é o único que vê o log; por padrão também faz triagem (dá para desmarcar) e pode atuar em nome de um revisor |
 | Revisor | uma revisão | decide Incluir, Excluir ou Talvez com os códigos dos critérios; o de desempate decide só os conflitos |
-| Visualizador | uma revisão | acompanha tudo (decisões, comentários, situação, resumo e log), sem alterar nada e sem contar no consenso |
+| Visualizador | uma revisão | acompanha tudo (decisões, comentários, situação e resumo), sem alterar nada e sem contar no consenso |
 
 - Ao entrar, a pessoa vê só as revisões em que tem papel. Qualquer pessoa pode criar uma revisão nova e fica como administradora dela.
 - O administrador inclui pessoas pelo nome de usuário ou cria a conta ali mesmo (nome e senha inicial).
@@ -64,7 +64,7 @@ Quando um artigo não tem resumo, o administrador pode buscá-lo pelo DOI no pr�
 
 | Quem | O que vê antes de publicar | Depois de publicar |
 |---|---|---|
-| Revisor | só as próprias decisões, códigos, comentários e log | tudo de todos, com a situação final |
+| Revisor | só as próprias decisões, códigos e comentários | tudo de todos, com a situação final |
 | Revisor de desempate | idem, mais a **fila de desempate** (artigos em que os demais divergiram), sem ver quem votou o quê | tudo |
 | Administrador e visualizador | tudo sempre | tudo |
 

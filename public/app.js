@@ -312,8 +312,7 @@ function tabs() {
   const b = '#/r/' + S.rid + '/';
   const t = [[b + 'triagem', 'Triagem', 'triagem']];
   if (S.rb.seesAll) t.push([b + 'resumo', 'Resumo', 'resumo']);
-  t.push([b + 'log', 'Log', 'log']);
-  if (me().canAdmin && !viewing()) t.push([b + 'artigos', 'Artigos', 'artigos'], [b + 'config', 'Configuração', 'config']);
+  if (me().canAdmin && !viewing()) t.push([b + 'log', 'Log', 'log'], [b + 'artigos', 'Artigos', 'artigos'], [b + 'config', 'Configuração', 'config']);
   return t;
 }
 // Seletor "Ver como" na barra superior (só para quem administra a revisão).
@@ -332,7 +331,7 @@ function viewAsPicker() {
 function render() {
   if (S.rb) {
     if (S.view === 'resumo' && !S.rb.seesAll) S.view = 'triagem';
-    if (['artigos', 'config'].includes(S.view) && (!me().canAdmin || viewing())) S.view = 'triagem';
+    if (['log', 'artigos', 'config'].includes(S.view) && (!me().canAdmin || viewing())) S.view = 'triagem';
   }
   if (S.view === 'usuarios' && !S.user.master) S.view = 'home';
   const inRev = !!S.rb;
@@ -906,7 +905,7 @@ function viewLog(main) {
   as.value = L.f.action; as.addEventListener('change', () => { L.f.action = as.value; reload(); });
   const q = el('input', { type: 'search', placeholder: 'artigo, código ART, texto…', value: L.f.q, 'aria-label': 'Buscar no log' });
   let tm; q.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(() => { L.f.q = q.value.trim(); reload(); }, 250); });
-  const note = me().canAdmin ? 'Você vê todos os registros desta revisão.' : (S.rb.review.published || me().role === 'viewer' ? 'Registros de decisões e comentários de todos os revisores.' : 'Aqui aparecem só as suas alterações e as importações em seu nome.');
+  const note = 'Você vê todos os registros desta revisão. Só administradores têm acesso ao log.';
   main.append(
     el('div', { class: 'toolbar' }, el('div', { class: 'filters' }, el('div', { class: 'f grow' }, el('label', null, 'Busca'), q), el('div', { class: 'f' }, el('label', null, 'Pessoa'), us), el('div', { class: 'f' }, el('label', null, 'Ação'), as))),
     el('p', { class: 'meta' }, note),

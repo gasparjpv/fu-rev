@@ -560,17 +560,13 @@ route('DELETE', `/api/comments/${ID}`, { auth: true }, (c) => {
   });
 });
 
-/* ----- log da revisão ----- */
+/* ----- log da revisão: só o administrador ----- */
 route('GET', `/api/reviews/${ID}/log`, { auth: true }, (c) => {
-  const ax = access(c.user, Number(c.params[0]));
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
   const q = c.query;
   const limit = Math.min(Math.max(Number(q.get('limit')) || 100, 1), 500);
   const offset = Math.max(Number(q.get('offset')) || 0, 0);
   const where = ['l.review_id=?'], args = [ax.r.id];
-  if (!ax.canAdmin) {
-    where.push("l.action IN ('decisao','comentario_criado','comentario_editado','comentario_removido','importacao') AND l.article_id IS NOT NULL");
-    if (ax.role !== 'viewer' && !ax.r.published) { where.push('(l.actor_id=? OR l.on_behalf_id=?)'); args.push(c.user.id, c.user.id); }
-  }
   if (q.get('user')) { where.push('(l.actor_id=? OR l.on_behalf_id=?)'); args.push(Number(q.get('user')), Number(q.get('user'))); }
   if (q.get('action')) { where.push('l.action=?'); args.push(q.get('action')); }
   if (q.get('article')) { where.push('l.article_id=?'); args.push(Number(q.get('article'))); }
@@ -850,8 +846,9 @@ route('GET', '/api/admin/export/log.csv', { auth: true, master: true }, () => ({
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8' };
 
 // "Ver como": o admin da revisão enxerga exatamente o que outro membro enxerga, só para leitura.
-// Vale apenas para leituras da própria revisão (dados, artigos e log); qualquer escrita é recusada.
-const VIEW_AS_PATH = /^\/api\/reviews\/(\d+)(?:\/(?:articles|log))?$/;
+// Vale apenas para leituras da própria revisão (dados e artigos); qualquer escrita é recusada.
+// O log é só do administrador, então não existe na visão de outro membro.
+const VIEW_AS_PATH = /^\/api\/reviews\/(\d+)(?:\/articles)?$/;
 function viewAsUser(real, raw, method, pathname) {
   if (method !== 'GET' && method !== 'HEAD') throw new HttpError(403, 'Modo "Ver como": só visualização, nada pode ser alterado.');
   const m = VIEW_AS_PATH.exec(pathname);
