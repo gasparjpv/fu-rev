@@ -543,6 +543,14 @@ test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async
   assert.ok(rd.includes("``efeito'' de 50\\%")); assert.ok(rd.includes('texto completo lido'));
   assert.match(kit['gerado/preambulo.tex'], /\\newcommand\{\\prismaIncluidos\}\{1\}/);
   assert.match((await j.req('GET', R + '/log')).text, /latex_exportado/);
+  // Exportações na síntese: sem CSV de decisões; anotações de todas as etapas dos artigos escolhidos.
+  assert.equal((await j.req('GET', R + '/export/decisoes.csv?stage=3')).status, 409);
+  assert.equal((await j.req('GET', R + '/export/decisoes.csv?stage=2')).status, 200);
+  const nc = (await j.req('GET', R + '/export/anotacoes.csv')).text.trim().split('\n');
+  assert.equal(nc.length, 2, 'cabeçalho + a anotação da etapa 2'); assert.match(nc[0], /;Etapa;|,Etapa,/); assert.match(nc[1], /custo_baixo/);
+  const nmd = await j.req('GET', R + '/export/anotacoes.md');
+  assert.match(nmd.text, /^Síntese: anotações de todas as etapas/m); assert.match(nmd.text, /\[@[^\]]+, p\. 2\]/);
+  assert.match((await d.req('GET', R + '/export/referencias.bib')).text, /, síntese\n\n@/);
   assert.equal((await j.req('DELETE', R + '/stages/3')).status, 409, 'síntese com comentários não se desfaz');
   assert.equal((await j.req('DELETE', R, { confirm: 'Etapas' })).status, 200);
 });

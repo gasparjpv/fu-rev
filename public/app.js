@@ -1452,9 +1452,9 @@ async function viewConfig(main) {
       catch (e) { toast(e.message, true); }
     } }, 'Salvar critérios')));
   const csvBtns = curStage() > 1
-    ? (S.rb.stages || []).map(st => el('a', { class: 'btn', href: R('/export/decisoes.csv?stage=' + st.num), download: '' }, t('Baixar decisões da {etapa} (CSV)', { etapa: stageLabel(st.num) })))
+    ? (S.rb.stages || []).filter(st => st.num < SYNTH).map(st => el('a', { class: 'btn', href: R('/export/decisoes.csv?stage=' + st.num), download: '' }, t('Baixar decisões da {etapa} (CSV)', { etapa: stageLabel(st.num) })))
     : [el('a', { class: 'btn', href: R('/export/decisoes.csv'), download: '' }, 'Baixar decisões (CSV)')];
-  csvBtns.push(el('a', { class: 'btn', href: R('/export/anotacoes.csv?stage=' + curStage()), download: '' }, t('Baixar anotações dos PDFs da {etapa} (CSV)', { etapa: stageLabel(curStage()) })),
+  csvBtns.push(el('a', { class: 'btn', href: R('/export/anotacoes.csv?stage=' + curStage()), download: '' }, synth() ? 'Baixar anotações dos PDFs dos artigos da síntese (CSV)' : t('Baixar anotações dos PDFs da {etapa} (CSV)', { etapa: stageLabel(curStage()) })),
     el('a', { class: 'btn', href: R('/export/anotacoes.md?stage=' + curStage()), download: '' }, 'Anotações para o texto (.md)'),
     el('a', { class: 'btn', href: R('/export/referencias.bib?stage=' + curStage()), download: '' }, 'Referências dos artigos anotados (.bib)'));
   const exp = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Exportação'),

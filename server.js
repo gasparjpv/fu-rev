@@ -994,15 +994,21 @@ route('DELETE', `/api/annotations/${ID}`, { auth: true }, (c) => {
     return { ok: true };
   });
 });
+// Anotações de uma etapa. Na síntese: as de todas as etapas, só dos artigos que chegaram à síntese (como na tela).
+function stageNotes(rid, stage, cols) {
+  const rows = db.prepare(`SELECT ${cols} FROM annotations n JOIN articles a ON a.id=n.article_id JOIN users u ON u.id=n.user_id
+    WHERE a.review_id=? AND ${stage >= SYNTH ? 'n.stage<=?' : 'n.stage=?'} ORDER BY a.id, n.page, n.id`).all(rid, stage);
+  const m = stage >= SYNTH ? stageMembers(rid, stage) : null;
+  return m ? rows.filter(n => m.has(n.article_id)) : rows;
+}
 route('GET', `/api/reviews/${ID}/export/anotacoes.csv`, { auth: true }, (c) => {
   const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
   const stage = stageFor(ax, c.query.get('stage'));
   const keys = citeKeys(ax.r.id);
-  const rows = db.prepare(`SELECT a.id aid,a.art_code,a.title,a.doi,u.name,n.page,n.code,n.quote,n.note,n.created_at,n.edited_at FROM annotations n
-    JOIN articles a ON a.id=n.article_id JOIN users u ON u.id=n.user_id WHERE a.review_id=? AND n.stage=? ORDER BY a.id, n.page, n.id`).all(ax.r.id, stage);
-  return { __raw: csv([['ART', 'Chave BibTeX', 'Título', 'DOI', 'Quem', 'Página', 'Tipo', 'Critério', 'Trecho', 'Comentário', 'Citação', 'Criada em (UTC)', 'Editada em (UTC)'],
-    ...rows.map(r => [r.art_code, keys.get(r.aid), r.title, r.doi, r.name, r.page, r.code ? 'Motivo' : 'Comentário', r.code, r.quote, r.note, '[@' + keys.get(r.aid) + ', p. ' + r.page + ']', r.created_at, r.edited_at || ''])]),
-    type: 'text/csv; charset=utf-8', name: 'anotacoes-etapa' + stage + '-' + fileSafe(ax.r.name) + '.csv' };
+  const rows = stageNotes(ax.r.id, stage, 'a.id article_id,a.art_code,a.title,a.doi,u.name,n.stage,n.page,n.code,n.quote,n.note,n.created_at,n.edited_at');
+  return { __raw: csv([['ART', 'Chave BibTeX', 'Título', 'DOI', 'Quem', 'Etapa', 'Página', 'Tipo', 'Critério', 'Trecho', 'Comentário', 'Citação', 'Criada em (UTC)', 'Editada em (UTC)'],
+    ...rows.map(r => [r.art_code, keys.get(r.article_id), r.title, r.doi, r.name, r.stage, r.page, r.code ? 'Motivo' : 'Comentário', r.code, r.quote, r.note, '[@' + keys.get(r.article_id) + ', p. ' + r.page + ']', r.created_at, r.edited_at || ''])]),
+    type: 'text/csv; charset=utf-8', name: (stage >= SYNTH ? 'anotacoes-sintese-' : 'anotacoes-etapa' + stage + '-') + fileSafe(ax.r.name) + '.csv' };
 });
 
 // Para o texto final: anotações em Markdown com citações no formato Pandoc ([@chave, p. N]) e as referências em BibTeX.
@@ -1010,15 +1016,14 @@ route('GET', `/api/reviews/${ID}/export/anotacoes.csv`, { auth: true }, (c) => {
 function notesForText(c) {
   const ax = access(c.user, Number(c.params[0]));
   const stage = stageFor(ax, c.query.get('stage')), all = ax.seesAll || stage < ax.r.stage;
-  const rows = db.prepare(`SELECT n.*, u.name user, a.art_code, a.title, a.authors, a.year, a.journal, a.doi, a.url, a.bibtex FROM annotations n
-    JOIN articles a ON a.id=n.article_id JOIN users u ON u.id=n.user_id WHERE a.review_id=? AND n.stage=? ORDER BY a.id, n.page, n.id`).all(ax.r.id, stage)
+  const rows = stageNotes(ax.r.id, stage, 'n.*, u.name user, a.art_code, a.title, a.authors, a.year, a.journal, a.doi, a.url, a.bibtex')
     .filter(n => all || n.user_id === c.user.id);
   return { ax, stage, rows, keys: citeKeys(ax.r.id) };
 }
 route('GET', `/api/reviews/${ID}/export/anotacoes.md`, { auth: true }, (c) => {
   const { ax, stage, rows, keys } = notesForText(c);
   const crit = new Map(criteriaOf(ax.r.id).map(x => [x.id, x.short]));
-  const out = ['# Anotações: ' + ax.r.name, '', 'Etapa ' + stage + '. Citações no formato Pandoc ([@chave, p. N]); as referências estão em referencias.bib.', ''];
+  const out = ['# Anotações: ' + ax.r.name, '', (stage >= SYNTH ? 'Síntese: anotações de todas as etapas dos artigos escolhidos.' : 'Etapa ' + stage + '.') + ' Citações no formato Pandoc ([@chave, p. N]); as referências estão em referencias.bib.', ''];
   let cur = null;
   for (const n of rows) {
     const k = keys.get(n.article_id);
@@ -1030,7 +1035,7 @@ route('GET', `/api/reviews/${ID}/export/anotacoes.md`, { auth: true }, (c) => {
     out.push('*' + who.trim() + '*', '');
   }
   if (!rows.length) out.push('Nenhuma anotação nesta etapa.');
-  return { __raw: out.join('\n'), type: 'text/markdown; charset=utf-8', name: 'anotacoes-etapa' + stage + '-' + fileSafe(ax.r.name) + '.md' };
+  return { __raw: out.join('\n'), type: 'text/markdown; charset=utf-8', name: (stage >= SYNTH ? 'anotacoes-sintese-' : 'anotacoes-etapa' + stage + '-') + fileSafe(ax.r.name) + '.md' };
 });
 route('GET', `/api/reviews/${ID}/export/referencias.bib`, { auth: true }, (c) => {
   const { ax, stage, rows, keys } = notesForText(c);
@@ -1038,7 +1043,7 @@ route('GET', `/api/reviews/${ID}/export/referencias.bib`, { auth: true }, (c) =>
   for (const n of rows) if (!seen.has(n.article_id)) seen.set(n.article_id, n);
   for (const id of seen.keys()) ensureBib(ax.r.id, id);   // os que faltam ficam completos na próxima exportação
   const body = [...seen.values()].map(a => articleBib(a, keys.get(a.article_id))).join('\n\n');
-  return { __raw: '% Referências dos artigos anotados: ' + ax.r.name.replace(/[\r\n]+/g, ' ') + ', etapa ' + stage + '\n\n' + body + '\n', type: 'application/x-bibtex; charset=utf-8', name: 'referencias-etapa' + stage + '-' + fileSafe(ax.r.name) + '.bib' };
+  return { __raw: '% Referências dos artigos anotados: ' + ax.r.name.replace(/[\r\n]+/g, ' ') + (stage >= SYNTH ? ', síntese' : ', etapa ' + stage) + '\n\n' + body + '\n', type: 'application/x-bibtex; charset=utf-8', name: (stage >= SYNTH ? 'referencias-sintese-' : 'referencias-etapa' + stage + '-') + fileSafe(ax.r.name) + '.bib' };
 });
 
 /* ----- síntese: kit LaTeX para o Overleaf ----- */
@@ -1393,6 +1398,7 @@ route('POST', `/api/reviews/${ID}/duplicates/restore`, { auth: true }, (c) => {
 route('GET', `/api/reviews/${ID}/export/decisoes.csv`, { auth: true }, (c) => {
   const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
   const rid = ax.r.id, stage = stageFor(ax, c.query.get('stage')), members = stageMembers(rid, stage);
+  if (stage >= SYNTH) throw new HttpError(409, 'Na síntese não há decisões: baixe as das etapas anteriores.');
   const users = screeners(rid);
   const primaries = users.filter(u => !u.tiebreaker).map(u => u.id), tbs = users.filter(u => u.tiebreaker).map(u => u.id);
   const arts = db.prepare('SELECT * FROM articles WHERE review_id=? AND dup_of IS NULL ORDER BY id').all(rid).filter(a => !members || members.has(a.id));
