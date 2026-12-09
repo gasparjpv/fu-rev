@@ -69,6 +69,7 @@ Quando um artigo não tem resumo, o administrador pode buscá-lo pelo DOI no pr�
 | Administrador e visualizador | tudo sempre | tudo |
 
 - Situação final: consenso entre os revisores comuns; havendo divergência, vale a decisão de quem é de desempate.
+- **Pendências:** o botão no topo da revisão mostra o que falta do lado de cada um na etapa atual (decisões, desempates; para o admin, PDFs, talvez a decidir, publicação e andamento dos revisores), com link para a triagem já filtrada. Segue as mesmas regras de visibilidade, inclusive no "Ver como".
 - O servidor aplica as regras de visibilidade: o que não pode ser visto nem sai pela API. Quem não participa de uma revisão recebe "não encontrada".
 
 Etapas: **1. Título e resumo** → **2. Texto completo** (PDFs, leitor com anotações, "texto completo não obtido") → **3. Síntese**.

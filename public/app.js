@@ -58,7 +58,7 @@ const S = {
   mode: store.get('triagem.modo') === 'leitura' ? 'leitura' : 'lista', cur: null, curIdx: 0,
   user: null, reviews: [], rid: null, rb: null, articles: [], targetId: null, view: 'home', limit: PAGE,
   // "Ver como": id do membro cuja visão o admin está vendo (só leitura); va guarda o que é do próprio admin.
-  viewAs: null, va: null,
+  viewAs: null, va: null, pend: null,
   f: FILTERS(), log: { rows: [], total: 0, f: { user: '', action: '', q: '' } },
 };
 
@@ -319,6 +319,7 @@ async function openReview(rid) {
   S.f = { ...FILTERS(), queue: S.rb.me.tiebreaker };
   S.log = { rows: [], total: 0, f: { user: '', action: '', q: '' } };
   await loadArticles();
+  await loadPending(false);
 }
 async function reloadReview() {
   S.rb = await api(R());
@@ -326,6 +327,7 @@ async function reloadReview() {
   if (!viewing()) S.va = { canAdmin: S.rb.me.canAdmin, role: roleLabelOf(S.rb.me) };
   if (!S.rb.screeners.includes(S.targetId)) S.targetId = self();
   await loadArticles();
+  await loadPending(false);
 }
 // Troca a visão: null volta para a do próprio admin. Tudo é recarregado do servidor com as permissões da pessoa.
 async function setViewAs(id) {
@@ -337,6 +339,7 @@ async function setViewAs(id) {
     S.f = { ...FILTERS(), queue: S.rb.me.tiebreaker };
     S.log = { rows: [], total: 0, f: { user: '', action: '', q: '' } };
     await loadArticles();
+    await loadPending(false);
   } catch (e) {
     toast(e.message, true); S.viewAs = prev;
     try { S.rb = await api(R()); S.targetId = self(); await loadArticles(); } catch { /* */ }
@@ -349,6 +352,58 @@ async function loadArticles() {
   const r = await api(R('/articles?') + q);
   S.articles = r.articles; S.stage = r.stage; S.pub = r.published; S.closed = r.closed;
   if (!r.closed) S.rb.review.published = r.published;
+}
+
+/* ---------- pendências: o que falta do lado de quem abre a revisão, na etapa atual ---------- */
+// O servidor decide o que cada um pode saber (o revisor comum não recebe contagem de desempates);
+// no "Ver como" vem a lista da outra pessoa.
+async function loadPending(paint = true) {
+  const rid = S.rid;
+  try { const p = await api(R('/pending')); if (rid === S.rid) S.pend = p; } catch { if (rid === S.rid) S.pend = null; }
+  if (paint) paintPendBtn();
+}
+let pendTm;
+const refreshPending = () => { clearTimeout(pendTm); pendTm = setTimeout(() => loadPending(), 600); };
+function pendBtn() {
+  if (!S.rb || !S.pend || !(me().canScreen || me().canAdmin)) return null;
+  const b = el('button', { class: 'btn quiet sm pendbtn', type: 'button', onclick: showPending });
+  S._pendBtn = b; paintPendBtn(true);
+  return b;
+}
+function paintPendBtn(fresh = false) {
+  const b = S._pendBtn; if (!b || !(fresh || b.isConnected) || !S.pend) return;
+  const n = S.pend.total;
+  b.classList.toggle('has', n > 0);
+  b.setAttribute('aria-label', n ? t('Pendências: {n}', { n }) : t('Pendências: nenhuma'));
+  put(b, t('Pendências'), n ? el('span', { class: 'pcount', 'aria-hidden': 'true' }, n > 999 ? '999+' : String(n)) : null);
+}
+// Leva à triagem da etapa atual com o filtro que mostra só os artigos daquela pendência.
+async function goPending(f, view = 'triagem') {
+  $('#dlg').close();
+  if (S.stage !== curStage()) { S.stage = curStage(); S.limit = PAGE; S.cur = null; S.curIdx = 0; try { await loadArticles(); } catch (e) { toast(e.message, true); return; } }
+  S.f = { ...FILTERS(), ...f }; S.limit = PAGE; S.curIdx = 0; S.cur = null;
+  go('#/r/' + S.rid + '/' + view);
+}
+function showPending() {
+  const p = S.pend; if (!p) return;
+  const st = stageLabel(p.stage), nm = viewing() ? userName(S.viewAs) : null;
+  const row = (text, act, label) => el('li', null, el('span', null, text), el('button', { class: 'btn sm', type: 'button', onclick: act }, label));
+  const items = p.items.map(i => {
+    if (i.kind === 'mine') return row(plural(i.n, 'artigo sem a sua decisão', 'artigos sem a sua decisão'), () => goPending({ mine: ['none'] }), 'Ver artigos');
+    if (i.kind === 'tiebreak') return row(plural(i.n, 'artigo aguarda o seu desempate', 'artigos aguardam o seu desempate'), () => goPending({ queue: true, mine: ['none'] }), 'Ver artigos');
+    if (i.kind === 'nopdf') return row(plural(i.n, 'artigo sem PDF', 'artigos sem PDF'), () => goPending({ pdf: 'without' }), 'Ver artigos');
+    if (i.kind === 'maybe') return row(t('{n} em dúvida aguardam decisão para a {etapa}', { n: i.n, etapa: stageLabel(p.stage + 1) }), () => goPending({ next: 'maybe' }), 'Ver artigos');
+    if (i.kind === 'publish') return row('Tudo decidido: a etapa está pronta para publicar.', () => goPending({}, 'config'), 'Configuração');
+    if (i.kind === 'next') return row(t('Etapa publicada: pronta para iniciar a {etapa}.', { etapa: stageLabel(i.num) }), () => goPending({}), 'Ir para a triagem');
+    return null;
+  });
+  const people = p.people.map(u => el('li', null, el('span', null, u.name + ': ' + (u.tiebreaker ? plural(u.n, 'desempate', 'desempates') : t('{n} sem decisão', { n: u.n })))));
+  const body = [
+    el('p', { class: 'meta' }, nm ? t('O que está pendente para {nome} na {etapa}.', { nome: nm, etapa: st }) : t('O que está pendente do seu lado na {etapa}.', { etapa: st })),
+    items.length ? el('ul', { class: 'pendlist' }, items) : el('p', null, nm ? 'Nada pendente para essa pessoa nesta etapa.' : 'Nada pendente do seu lado nesta etapa.'),
+    people.length ? [el('h4', null, 'Andamento dos revisores'), el('ul', { class: 'pendlist people' }, people),
+      seesAll() && !synth() ? el('button', { class: 'link', type: 'button', onclick: () => goPending({}, 'resumo') }, 'Ver o resumo por revisor') : null] : null];
+  dialog('Pendências', body, [{ label: 'Fechar', value: false }]);
 }
 
 function tabs() {
@@ -395,7 +450,7 @@ function render() {
         el('button', { class: 'btn quiet sm', type: 'button', onclick: logout }, 'Sair'))),
     el('div', { class: 'navrow' },
       el('nav', { class: 'tabs', 'aria-label': 'Seções' }, tabs().map(([h, n, v]) => el('a', { href: h, 'aria-current': S.view === v ? 'page' : null }, n))),
-      viewAsPicker())));
+      el('div', { class: 'navside' }, pendBtn(), viewAsPicker()))));
   const parts = [header];
   if (inRev) parts.push(banner());
   if (inRev && curStage() > 1 && ['triagem', 'resumo'].includes(S.view)) parts.push(stageBar());
@@ -443,7 +498,7 @@ async function togglePick(a) {
     a.next = { ...a.next, pick: r.pick, in: r.in };
     if (S.rb.next && S.rb.next.num === nx) S.rb.next.articles = r.count;
     const st = (S.rb.stages || []).find(x => x.num === nx); if (st) st.articles = r.count;
-    refreshCard(a); updNextNote();
+    refreshCard(a); updNextNote(); refreshPending();
     toast(r.in ? t('Vai para a {etapa}.', { etapa: stageLabel(nx) }) : t('Fica fora da {etapa}.', { etapa: stageLabel(nx) }));
   } catch (e) { toast(e.message, true); }
 }
@@ -540,6 +595,7 @@ function viewHome(main) {
     const canDelete = r.role === 'admin' || S.user.master;
     return el('div', { class: 'rcard' },
       el('div', { class: 'rtop' }, el('span', { class: 'badge ' + (r.role || 'master') }, role), r.stage > 1 ? el('span', { class: 'badge stage' }, stageLabel(r.stage)) : null, r.published ? el('span', { class: 'badge pub' }, 'Publicada') : null,
+        r.pending ? el('span', { class: 'badge pend' }, plural(r.pending, 'pendência', 'pendências')) : null,
         canDelete ? el('button', { class: 'btn quiet sm rdel', type: 'button', 'aria-label': t('Excluir a revisão {nome}', { nome: r.name }), onclick: () => deleteReview(r) }, 'Excluir|apagar') : null),
       el('h3', null, el('a', { class: 'rlink', href: '#/r/' + r.id + '/triagem' }, r.name)),
       r.description ? el('p', { class: 'desc' }, r.description) : null,
@@ -1083,7 +1139,7 @@ function saveDecision(a, dec, codes) {
     try {
       const body = { dec: a.mine ? a.mine.dec : null, codes: a.mine ? a.mine.codes : [], stage: S.stage, as: acting() ? S.targetId : undefined };
       const r = await api(`/api/articles/${a.id}/decision`, { method: 'PUT', body });
-      if (r.changed) toast('Salvo e registrado no log.');
+      if (r.changed) { toast('Salvo e registrado no log.'); refreshPending(); }
     } catch (e) { a.mine = prev; refreshCard(a); updateProgress(); toast(e.message, true); }
   });
 }
@@ -1680,7 +1736,7 @@ async function uploadPdf(a, file) {
     a.pdf = r.pdf; toast('PDF anexado.'); return true;
   } catch (e) { toast(e.message, true); return false; }
 }
-function afterPdfChange(a) { if (S.view === 'leitor') render(); else refreshCard(a); }
+function afterPdfChange(a) { refreshPending(); if (S.view === 'leitor') render(); else refreshCard(a); }
 // Botão que abre o seletor de arquivo (o <input> fica escondido dentro do rótulo).
 function pdfPicker(a, label = 'Enviar PDF', cls = 'btn sm') {
   const inp = el('input', { type: 'file', accept: 'application/pdf,.pdf', class: 'file' });
@@ -1739,12 +1795,12 @@ async function markUnavailable(a) {
   try {
     const r = await api(R('/stages/' + S.stage + '/unavailable/' + a.id), { method: 'PUT', body: { reason } });
     a.unavailable = r.unavailable; if (a.status !== undefined) a.status = 'nao_obtido';
-    refreshCard(a); updateProgress(); updPdfNote(); toast('Artigo fora da triagem: texto completo não obtido.');
+    refreshCard(a); updateProgress(); updPdfNote(); refreshPending(); toast('Artigo fora da triagem: texto completo não obtido.');
   } catch (e) { toast(e.message, true); }
 }
 async function restoreUnavailable(a) {
   if (!(await confirmDlg('Voltar à triagem', 'O artigo volta para a triagem desta etapa, com as decisões que já tinha.', 'Voltar'))) return;
-  try { await api(R('/stages/' + S.stage + '/unavailable/' + a.id), { method: 'DELETE' }); await loadArticles(); render(); toast('Artigo de volta à triagem.'); }
+  try { await api(R('/stages/' + S.stage + '/unavailable/' + a.id), { method: 'DELETE' }); await loadArticles(); await loadPending(false); render(); toast('Artigo de volta à triagem.'); }
   catch (e) { toast(e.message, true); }
 }
 // Contador no trilho (todos, a partir da etapa 2): quantos artigos da etapa já têm PDF.
@@ -1809,6 +1865,7 @@ async function patchPdfs() {
   let r; try { r = await api(R('/articles?') + q); } catch { return; }
   const by = new Map(r.articles.map(a => [a.id, a]));
   for (const a of S.articles) { const f = by.get(a.id); if (f && !!f.pdf !== !!a.pdf) { a.pdf = f.pdf; refreshCard(a); } }
+  refreshPending();
 }
 
 /* ----- leitor (PDF.js) ----- */

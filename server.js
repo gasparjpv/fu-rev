@@ -190,6 +190,46 @@ function stageStatuses(rid, stage, ids) {
 }
 // Quantos artigos da etapa ainda aguardam o desempate (aviso antes de encerrar a etapa).
 const pendingTiebreaks = (rid, stage) => [...stageStatuses(rid, stage, stageMembers(rid, stage)).values()].filter(s => s === 'aguardando_desempate').length;
+// Pendências de quem abre a revisão, na etapa atual, cada uma com o filtro que leva à tela certa.
+// Segue a visibilidade: o revisor comum nunca recebe contagem de desempates (revelaria as divergências);
+// o revisor de desempate vê a própria fila; o admin vê as suas e o andamento de cada pessoa.
+const MAYBE_ST = new Set(['duvida_consenso', 'talvez_desempate']);
+const OPEN_ST = new Set(['pendente', 'aguardando_revisor', 'aguardando_desempate']);
+function pendingOf(ax, user) {
+  const r = ax.r, rid = r.id, stage = r.stage, items = [], people = [];
+  if (stage >= SYNTH || !(ax.canScreen || ax.canAdmin)) return { stage, items, people, total: 0 };
+  const ids = toScreen(rid, stage) || new Set(db.prepare('SELECT id FROM articles WHERE review_id=? AND dup_of IS NULL').all(rid).map(a => a.id));
+  const st = stageStatuses(rid, stage, ids);
+  const waitTb = [...st.values()].filter(s => s === 'aguardando_desempate').length;
+  const decided = (uid) => db.prepare('SELECT d.article_id FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.user_id=? AND d.stage=?')
+    .all(rid, uid, stage).filter(d => ids.has(d.article_id)).length;
+  const scr = screeners(rid);
+  // Depois de publicar, as decisões travam: não há o que decidir.
+  if (ax.canScreen && !r.published) {
+    if (ax.tiebreaker) { if (waitTb) items.push({ kind: 'tiebreak', n: waitTb }); }
+    else { const n = ids.size - decided(user.id); if (n > 0) items.push({ kind: 'mine', n }); }
+  }
+  if (ax.canAdmin) {
+    if (stage >= 2) {
+      const have = new Set(db.prepare('SELECT article_id FROM article_pdfs WHERE review_id=?').all(rid).map(p => p.article_id));
+      const n = [...ids].filter(id => !have.has(id)).length;
+      if (n) items.push({ kind: 'nopdf', n });
+    }
+    if (!r.published) {
+      for (const s of scr) {
+        if (s.id === user.id) continue;
+        const n = s.tiebreaker ? waitTb : ids.size - decided(s.id);
+        if (n > 0) people.push({ id: s.id, name: s.name, tiebreaker: s.tiebreaker, n });
+      }
+      if (ids.size && ![...st.values()].some(s => OPEN_ST.has(s))) items.push({ kind: 'publish', n: 1 });
+    } else if (stage < MAX_STAGE) {
+      const picks = picksOf(rid, stage + 1);
+      const n = [...st].filter(([id, s]) => MAYBE_ST.has(s) && !picks.has(id)).length;
+      items.push(n ? { kind: 'maybe', n } : { kind: 'next', n: 1, num: stage + 1 });
+    }
+  }
+  return { stage, items, people, total: items.reduce((s, i) => s + i.n, 0) };
+}
 // Artigos marcados como "texto completo não obtido" numa etapa: ficam na etapa, mas fora da triagem.
 const notRetrieved = (rid, stage) => new Map(db.prepare('SELECT article_id,reason,user_id,ts FROM not_retrieved WHERE review_id=? AND stage=?').all(rid, stage).map(r => [r.article_id, r]));
 const picksOf = (rid, stage) => new Map(db.prepare('SELECT article_id,pick FROM stage_picks WHERE review_id=? AND stage=?').all(rid, stage).map(r => [r.article_id, r.pick]));
@@ -298,7 +338,7 @@ function reviewSummary(user, r) {
   const screens = !!m && (m.role === 'reviewer' || (m.role === 'admin' && !!m.screens));
   const done = screens && r.stage !== SYNTH ? db.prepare('SELECT d.article_id FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.user_id=? AND d.stage=?').all(r.id, user.id, r.stage).filter(d => !members || members.has(d.article_id)).length : null;
   const people = db.prepare('SELECT COUNT(*) n FROM members m JOIN users u ON u.id=m.user_id WHERE m.review_id=? AND u.active=1').get(r.id).n;
-  return { id: r.id, name: r.name, description: r.description, published: !!r.published, stage: r.stage, created_at: r.created_at, role: m ? m.role : null, tiebreaker: !!(m && m.tiebreaker), screens, articles: n, done, people };
+  return { id: r.id, name: r.name, description: r.description, published: !!r.published, stage: r.stage, created_at: r.created_at, role: m ? m.role : null, tiebreaker: !!(m && m.tiebreaker), screens, articles: n, done, people, pending: pendingOf(access(user, r.id), user).total };
 }
 function listReviews(user) {
   const rows = user.master ? db.prepare('SELECT * FROM reviews ORDER BY id DESC').all()
@@ -507,6 +547,8 @@ route('GET', `/api/reviews/${ID}`, { auth: true }, (c) => {
     seesAll: ax.seesAll, criteria: criteriaOf(r.id), members: membersOf(r.id), screeners: screeners(r.id).map(s => s.id),
   };
 });
+
+route('GET', `/api/reviews/${ID}/pending`, { auth: true }, (c) => pendingOf(access(c.user, Number(c.params[0])), c.user));
 
 route('PATCH', `/api/reviews/${ID}`, { auth: true }, (c) => {
   const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
@@ -1531,7 +1573,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 // "Ver como": o admin da revisão enxerga exatamente o que outro membro enxerga, só para leitura.
 // Vale apenas para leituras da própria revisão (dados e artigos); qualquer escrita é recusada.
 // O log é só do administrador, então não existe na visão de outro membro.
-const VIEW_AS_PATH = /^\/api\/reviews\/(\d+)(?:\/articles)?$/;
+const VIEW_AS_PATH = /^\/api\/reviews\/(\d+)(?:\/articles|\/pending)?$/;
 const VIEW_AS_ART = /^\/api\/articles\/(\d+)\/(?:pdf|annotations)$/;
 function viewAsUser(real, raw, method, pathname) {
   if (method !== 'GET' && method !== 'HEAD') throw new HttpError(403, 'Modo "Ver como": só visualização, nada pode ser alterado.');

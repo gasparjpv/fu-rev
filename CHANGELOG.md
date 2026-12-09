@@ -3,6 +3,17 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.3.0] — 2026-12-09
+
+- Botão "Pendências" no topo da revisão, com o número do que falta do lado de quem abre, na etapa atual,
+  e um link para cada item que abre a triagem já filtrada:
+  revisor: artigos sem a sua decisão; revisor de desempate: artigos que aguardam o seu desempate;
+  admin: artigos sem PDF (etapa 2 em diante), talvez em consenso a decidir depois de publicar,
+  "pronta para publicar" e "pronta para iniciar a etapa seguinte", mais o andamento de cada revisor.
+- Segue a visibilidade de sempre: o revisor comum nunca recebe a contagem de desempates;
+  no "Ver como", o admin vê exatamente as pendências da outra pessoa.
+- Na tela de revisões, cada cartão mostra quantas pendências a pessoa tem nela.
+
 ## [1.2.1] — 2026-12-09
 
 - Ao iniciar a etapa seguinte, a confirmação avisa quantos artigos ainda aguardam desempate
@@ -39,3 +50,4 @@ Primeira versão estável.
 | (data do deploy) | 1.1.0 | 177ad3d5f8 | versão no rodapé e no login |
 | (data do deploy) | 1.2.0 | adab614179 | filtro de decisão múltiplo; exportações da síntese |
 | (data do deploy) | 1.2.1 | 5e93c0f6e6 | aviso de desempates pendentes ao iniciar a etapa |
+| (data do deploy) | 1.3.0 | (preencher após o deploy) | botão Pendências |

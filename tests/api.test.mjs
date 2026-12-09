@@ -638,6 +638,57 @@ test('PDFs e anotações: só o admin anexa; todos leem; revisores (inclusive o 
   assert.ok(!fs.existsSync(path.join(dir, 'pdfs', String(rid))), 'pasta de PDFs da revisão apagada');
 });
 
+test('pendências: cada um vê só as suas; o revisor comum nunca vê desempates; "ver como" mostra as da outra pessoa', async () => {
+  const j = await as('joao'), d = await as('daniel'), a = await as('artur');
+  const rid = (await j.req('POST', '/api/reviews', { name: 'Pendências', criteria: [{ kind: 'I', short: 'Adultos', full: '' }, { kind: 'E', short: 'Animais', full: '' }] })).json.id, R = '/api/reviews/' + rid;
+  assert.equal((await j.req('POST', R + '/import', { files: [{ name: 'p.bib', text: BIB_A }], skip: [] })).json.added, 3);
+  for (const u of ['daniel', 'artur']) assert.equal((await j.req('POST', R + '/members', { username: u, role: 'reviewer' })).status, 200);
+  const mem = (await j.req('GET', R)).json.members, art = mem.find(m => m.username === 'artur').id, dan = mem.find(m => m.username === 'daniel').id;
+  assert.equal((await j.req('PATCH', R + '/members/' + art, { tiebreaker: true })).status, 200);
+  const ids = (await j.req('GET', R + '/articles')).json.articles.map(x => x.id);
+  const P = async (c, h) => (await c.req('GET', R + '/pending', null, h)).json;
+  const kinds = (p) => p.items.map(i => [i.kind, i.n]);
+  const decide = (u, aid, dec, extra = {}) => u.req('PUT', '/api/articles/' + aid + '/decision', { dec, codes: [], ...extra });
+  // Início: cada revisor com tudo por decidir; o admin (que também tria) acompanha o Daniel.
+  let pj = await P(j);
+  assert.deepEqual(kinds(pj), [['mine', 3]]); assert.deepEqual(pj.people.map(u => [u.name, u.n]), [['Daniel', 3]]);
+  assert.deepEqual(kinds(await P(d)), [['mine', 3]]); assert.deepEqual((await P(d)).people, []);
+  assert.deepEqual(kinds(await P(a)), [], 'desempate sem conflitos: nada a fazer');
+  // João: I, I, Talvez · Daniel: I, E, Talvez → um conflito.
+  for (const [i, dj, dd] of [[0, 'I', 'I'], [1, 'I', 'E'], [2, 'M', 'M']]) { await decide(j, ids[i], dj); await decide(d, ids[i], dd); }
+  const pd = await P(d);
+  assert.deepEqual([kinds(pd), pd.people, pd.total], [[], [], 0], 'o revisor comum não fica sabendo do desempate');
+  assert.deepEqual(kinds(await P(a)), [['tiebreak', 1]]);
+  pj = await P(j);
+  assert.deepEqual(kinds(pj), [], 'admin já decidiu tudo e a etapa ainda não pode ser publicada');
+  assert.deepEqual(pj.people.map(u => [u.name, u.tiebreaker, u.n]), [['Artur', true, 1]]);
+  // Ver como: exatamente as pendências da outra pessoa.
+  assert.deepEqual(kinds(await P(j, { 'X-View-As': String(art) })), [['tiebreak', 1]]);
+  const vd = await P(j, { 'X-View-As': String(dan) });
+  assert.deepEqual([kinds(vd), vd.people], [[], []]);
+  assert.equal((await d.req('GET', R + '/pending', null, { 'X-View-As': String(art) })).status, 403, 'só o admin usa "ver como"');
+  assert.equal((await a.req('GET', '/api/bootstrap')).json.reviews.find(x => x.id === rid).pending, 1, 'número no cartão da revisão');
+  assert.equal((await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.id === rid).pending, 0);
+  // Desempate feito: tudo decidido, pronta para publicar.
+  await decide(a, ids[1], 'E');
+  assert.deepEqual(kinds(await P(a)), []);
+  assert.deepEqual(kinds(await P(j)), [['publish', 1]]);
+  // Publicada: decisões travadas; o talvez em consenso aguarda a decisão do admin; depois, pronta para a etapa 2.
+  assert.equal((await j.req('PATCH', R, { published: true })).status, 200);
+  assert.deepEqual(kinds(await P(j)), [['maybe', 1]]);
+  assert.deepEqual(kinds(await P(d)), []);
+  assert.equal((await j.req('PUT', R + '/stages/2/picks/' + ids[2], { pick: true })).status, 200);
+  pj = await P(j); assert.deepEqual(pj.items, [{ kind: 'next', n: 1, num: 2 }]);
+  // Etapa 2: o admin também cuida dos PDFs; o revisor só vê as suas decisões.
+  assert.deepEqual((await j.req('POST', R + '/stages', {})).json, { stage: 2, articles: 2 });
+  pj = await P(j);
+  assert.equal(pj.stage, 2); assert.deepEqual(kinds(pj), [['mine', 2], ['nopdf', 2]]); assert.deepEqual(pj.people.map(u => [u.name, u.n]), [['Daniel', 2]]);
+  assert.deepEqual(kinds(await P(d)), [['mine', 2]], 'PDF é tarefa do admin');
+  assert.equal((await j.req('PUT', '/api/articles/' + ids[0] + '/pdf', { name: 'a.pdf', data: PDF_MIN.toString('base64') })).status, 200);
+  assert.deepEqual(kinds(await P(j)), [['mine', 2], ['nopdf', 1]]);
+  assert.equal((await j.req('DELETE', R, { confirm: 'Pendências' })).status, 200);
+});
+
 test('acessos: admin da revisão vê só as pessoas dela; admin master vê todas as contas', async () => {
   const d = await as('daniel'); const j = await as('joao'); const a = await as('artur');
   const rid = (await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.name === 'Revisão do Daniel').id;
