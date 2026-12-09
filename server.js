@@ -9,8 +9,8 @@ const crypto = require('node:crypto');
 const { db, now, hashPassword, verifyPassword, addLog, seedIfEmpty } = require('./db');
 const { parseBib, toArticle } = require('./bib');
 const { findPairs, groupPairs } = require('./dedup');
-const { findAbstracts } = require('./abstracts');
-const API_KEYS = { openalex: process.env.OPENALEX_API_KEY || '', ncbi: process.env.NCBI_API_KEY || '', s2: process.env.S2_API_KEY || '', crossrefMailto: process.env.CROSSREF_MAILTO || '' };
+const { findAbstracts, queueWaitMs, GLOBAL_GAP } = require('./abstracts');
+const apiKeys = require('./apikeys');
 
 const PORT = Number(process.env.PORT) || 3000;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === 'true';
@@ -404,7 +404,7 @@ route('DELETE', `/api/reviews/${ID}`, { auth: true }, (c) => {
     for (const sql of [
       'DELETE FROM decisions WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
       'DELETE FROM comments WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
-      'DELETE FROM dup_ignore WHERE review_id=?', 'DELETE FROM imports WHERE review_id=?', 'DELETE FROM criteria WHERE review_id=?',
+      'DELETE FROM dup_ignore WHERE review_id=?', 'DELETE FROM imports WHERE review_id=?', 'DELETE FROM review_keys WHERE review_id=?', 'DELETE FROM criteria WHERE review_id=?',
       'DELETE FROM members WHERE review_id=?', 'DELETE FROM articles WHERE review_id=?', 'DELETE FROM reviews WHERE id=?',
     ]) db.prepare(sql).run(r.id);
     addLog({ actor: c.user.id, review: r.id, action: 'revisao_excluida', detail: { nome: r.name, ...counts } });
@@ -642,9 +642,10 @@ route('POST', `/api/reviews/${ID}/import`, { auth: true, body: BIG }, (c) => {
 /* ----- resumos pelo DOI (OpenAlex, PubMed, Semantic Scholar, Crossref) ----- */
 const absJobs = new Map();   // review_id → situação da busca em andamento ou da última
 const absCounts = (rid) => db.prepare(`SELECT COUNT(*) n, SUM(abstract='') missing, SUM(abstract='' AND doi<>'') with_doi FROM articles WHERE review_id=? AND dup_of IS NULL`).get(rid);
-// Tempo máximo esperado, em segundos, para n DOIs. O gargalo é o Crossref (1 consulta por DOI, até 4/s),
-// mais as pausas obrigatórias das outras bases. Na prática costuma sair antes (545 DOIs levaram ~1 min).
-const absEta = (n) => n ? Math.ceil(15 + n * 0.35) : 0;
+// Tempo máximo esperado, em segundos, para n DOIs, com a fila de 1 chamada/s: no pior caso o Crossref
+// consulta cada DOI (n chamadas), mais os lotes de OpenAlex e PubMed (50 por lote; o PubMed faz 2 chamadas
+// por lote) e do Semantic Scholar (400 por lote). Na prática costuma sair antes.
+const absEta = (n) => n ? Math.ceil(5 + (n + 3 * Math.ceil(n / 50) + Math.ceil(n / 400)) * Math.max(GLOBAL_GAP, 250) / 1000) : 0;
 const setAbsStmt = () => db.prepare("UPDATE articles SET abstract=? WHERE id=? AND abstract=''");
 const setAutStmt = () => db.prepare("UPDATE articles SET authors=? WHERE id=? AND authors=''");
 
@@ -667,7 +668,7 @@ function startAbsJob(rid, actorId, items, origin) {
     while (batch.length) {
       try {
         const r = await findAbstracts(batch, {
-          keys: API_KEYS,
+          keys: apiKeys.keysFor(rid),
           onPhase: (name) => { job.phase = name; },
           onFound: (ids, v) => { for (const id of ids) { if (v.abstract && setAbs.run(v.abstract, id).changes) job.found++; if (v.authors) setAut.run(v.authors, id); } },
         });
@@ -695,12 +696,28 @@ route('POST', `/api/articles/${ID}/abstract/fetch`, { auth: true }, async (c) =>
   if (a.abstract) return { found: true, abstract: a.abstract, authors: a.authors, source: null };
   if (!a.doi) throw bad('Este artigo não tem DOI. O resumo só pode vir de um .bib.');
   let got = null;
-  const r = await findAbstracts([{ id: a.id, doi: a.doi }], { keys: API_KEYS, onFound: (ids, v) => { if (v.abstract || !got) got = v; } });
+  const waited = queueWaitMs();
+  const r = await findAbstracts([{ id: a.id, doi: a.doi }], { keys: apiKeys.keysFor(ax.r.id), onFound: (ids, v) => { if (v.abstract || !got) got = v; } });
   if (got && got.abstract) setAbsStmt().run(got.abstract, a.id);
   if (got && got.authors) setAutStmt().run(got.authors, a.id);
   const now2 = db.prepare('SELECT abstract,authors FROM articles WHERE id=?').get(a.id);
   if (now2.abstract) addLog({ actor: c.user.id, review: ax.r.id, article: a.id, action: 'resumo_buscado', detail: { fonte: got && got.source } });
-  return { found: !!now2.abstract, abstract: now2.abstract, authors: now2.authors, source: got && got.source, errors: r.errors };
+  return { found: !!now2.abstract, abstract: now2.abstract, authors: now2.authors, source: got && got.source, errors: r.errors, queuedMs: waited };
+});
+
+/* ----- chaves de API das bases, por revisão (cifradas; o valor nunca volta ao navegador) ----- */
+route('GET', `/api/reviews/${ID}/apikeys`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  return { keys: apiKeys.status(ax.r.id), gapMs: GLOBAL_GAP, queueMs: queueWaitMs() };
+});
+route('PUT', `/api/reviews/${ID}/apikeys`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  if (!c.body || typeof c.body.keys !== 'object' || Array.isArray(c.body.keys)) throw bad('Envie as chaves.');
+  let r;
+  try { r = tx(() => apiKeys.save(ax.r.id, c.user.id, c.body.keys)); }
+  catch (e) { if (e.status === 400) throw bad(e.message); throw e; }
+  if (r.set.length || r.removed.length) addLog({ actor: c.user.id, review: ax.r.id, action: 'chaves_api', detail: { gravadas: r.set, removidas: r.removed } });
+  return { keys: apiKeys.status(ax.r.id) };
 });
 
 route('GET', `/api/reviews/${ID}/imports`, { auth: true }, (c) => {

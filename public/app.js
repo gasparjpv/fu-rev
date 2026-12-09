@@ -30,7 +30,7 @@ const ACTION = {
   decisao: 'Decisão', comentario_criado: 'Comentário', comentario_editado: 'Comentário editado', comentario_removido: 'Comentário removido',
   importacao: 'Importação (Rayyan)', importacao_bib: 'Importação BibTeX', duplicado_marcado: 'Marcado como duplicado', duplicado_desfeito: 'Duplicado restaurado',
   nao_duplicado: 'Não são duplicados', publicacao: 'Publicação', despublicacao: 'Despublicação', revisao_criada: 'Revisão criada', revisao_alterada: 'Revisão alterada',
-  criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI',
+  criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI', chaves_api: 'Chaves de API alteradas',
 };
 const PUBLIC_ACTIONS = ['decisao', 'comentario_criado', 'comentario_editado', 'comentario_removido', 'importacao'];
 const PAGE = 30;
@@ -663,7 +663,7 @@ function othersBox(a, exclude) {
 }
 // Busca o resumo de um artigo só, sob demanda (admin). Respeita os mesmos limites das bases.
 async function fetchOneAbstract(a, btn) {
-  btn.disabled = true; btn.textContent = t('Buscando…');
+  btn.disabled = true; btn.textContent = t('Buscando… (fila de 1 consulta por segundo)');
   try {
     const r = await api('/api/articles/' + a.id + '/abstract/fetch', { method: 'POST', body: {} });
     if (r.authors) a.authors = r.authors;
@@ -853,6 +853,7 @@ function describe(r) {
     case 'membro_alterado': return d.usuario + ': ' + Object.entries(d.mudancas || {}).map(([k, v]) => k + ' ' + v.de + ' → ' + v.para).join('; ');
     case 'membro_removido': return d.usuario;
     case 'usuario_criado': return d.usuario + ' (' + d.nome + ')';
+    case 'chaves_api': return [['gravadas', 'Gravadas'], ['removidas', 'Removidas']].filter(([k]) => d[k] && d[k].length).map(([k, l]) => t(l) + ': ' + d[k].map(p => KEY_INFO[p] ? KEY_INFO[p].name : p).join(', ')).join('; ');
     case 'revisao_excluida': return d.nome + ': ' + t('{a} artigos, {b} decisões', { a: d.artigos, b: d.decisoes });
     case 'publicacao': return 'Decisões e comentários liberados para todos os revisores';
     case 'despublicacao': return 'Cada revisor volta a ver apenas o que escolheu';
@@ -1087,8 +1088,64 @@ async function viewConfig(main) {
   const exp = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Exportação'),
     el('div', { class: 'row' }, el('a', { class: 'btn', href: R('/export/decisoes.csv'), download: '' }, 'Baixar decisões (CSV)'), el('a', { class: 'btn', href: R('/export/log.csv'), download: '' }, 'Baixar log da revisão (CSV)')),
     el('p', { class: 'meta' }, 'Uma linha por artigo, com a decisão e os códigos de cada revisor e a situação final.'));
-  main.append(about, people, crit, pub, exp);
+  const keys = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Chaves de API para buscar resumos'), el('p', { class: 'meta' }, 'Carregando…'));
+  main.append(about, people, crit, keys, pub, exp);
   drawPeople(people);
+  drawKeys(keys);
+}
+
+/* ----- chaves de API das bases de resumos ----- */
+const KEY_INFO = {
+  openalex: { name: 'OpenAlex', url: 'https://help.openalex.org/api/authentication/', link: 'Como obter a chave do OpenAlex', type: 'password',
+    text: 'Catálogo aberto de trabalhos acadêmicos e primeira base consultada. A chave é gratuita: crie uma conta no OpenAlex e copie a chave em Settings → API key. Com ela, o limite diário de uso fica 10 vezes maior.' },
+  ncbi: { name: 'PubMed (NCBI)', url: 'https://support.nlm.nih.gov/kbArticle/?pn=KA-05317', link: 'Como obter a chave do NCBI', type: 'password',
+    text: 'Base biomédica da Biblioteca Nacional de Medicina dos EUA. A chave é gratuita: entre na sua conta NCBI, abra Account Settings e, em API Key Management, clique em Create an API Key. Sem chave, o limite é de 3 consultas por segundo; com ela, 10.' },
+  s2: { name: 'Semantic Scholar', url: 'https://www.semanticscholar.org/product/api', link: 'Pedir a chave do Semantic Scholar', type: 'password',
+    text: 'Base do Allen Institute for AI. A chave é pedida por um formulário na página da API e a aprovação pode levar alguns dias. Sem chave, as consultas dividem o limite com todos os usuários anônimos e às vezes são recusadas.' },
+  crossrefMailto: { name: 'Crossref', url: 'https://www.crossref.org/documentation/retrieve-metadata/rest-api/tips-for-using-the-crossref-rest-api/', link: 'Recomendações do Crossref', type: 'email',
+    text: 'Registro oficial dos DOIs e última base consultada. Não usa chave: basta um e-mail de contato, enviado junto com as consultas, que as coloca no grupo "polite", mais estável.' },
+};
+async function drawKeys(box) {
+  let data;
+  try { data = await api(R('/apikeys')); } catch (e) { box.replaceChildren(el('h2', { class: 'sec' }, 'Chaves de API para buscar resumos'), el('p', { class: 'err' }, e.message)); return; }
+  const put = async (keys, msg) => {
+    try { await api(R('/apikeys'), { method: 'PUT', body: { keys } }); toast(msg); drawKeys(box); }
+    catch (e) { toast(e.message, true); }
+  };
+  const row = (k) => {
+    const info = KEY_INFO[k.provider];
+    if (!info) return null;
+    const id = 'key-' + k.provider;
+    const isMail = info.type === 'email';
+    const inp = el('input', { type: info.type, id, autocomplete: info.type === 'password' ? 'new-password' : 'off', 'data-1p-ignore': '', 'data-lpignore': 'true', spellcheck: 'false', autocapitalize: 'none', maxlength: '254',
+      placeholder: k.set ? (isMail ? 'Novo e-mail, para trocar' : 'Nova chave, para trocar') : (isMail ? 'E-mail de contato' : 'Cole a chave aqui') });
+    const status = k.set
+      ? el('span', { class: 'stat on' }, t('Configurada: {h}', { h: k.hint }))
+      : el('span', { class: 'stat off' }, k.server ? 'Usando a do servidor' : 'Não configurada');
+    const save = el('button', { class: 'btn pri sm', type: 'submit' }, 'Salvar');
+    const submit = (e) => {
+      e.preventDefault();
+      const v = inp.value.trim();
+      if (!v) { inp.focus(); return; }
+      put({ [k.provider]: v }, isMail ? 'E-mail salvo.' : 'Chave salva.');
+    };
+    const del = k.set ? el('button', { class: 'btn quiet sm', type: 'button', onclick: async () => {
+      if (!(await confirmDlg(t('Remover {nome}', { nome: info.name }), isMail ? 'O e-mail deixa de ser enviado ao Crossref nas buscas desta revisão.' : 'A chave é apagada do servidor e as buscas desta revisão voltam a usar o limite sem chave.', 'Remover'))) return;
+      put({ [k.provider]: null }, isMail ? 'E-mail removido.' : 'Chave removida.');
+    } }, 'Remover') : null;
+    return el('li', { class: 'keyrow' },
+      el('div', { class: 'keyhead' }, el('h3', null, info.name), status),
+      el('p', null, info.text),
+      el('p', { class: 'keylink' }, el('a', { href: info.url, target: '_blank', rel: 'noopener noreferrer' }, info.link), el('span', { class: 'meta' }, ' ' + new URL(info.url).host)),
+      k.set && k.updated_at ? el('p', { class: 'meta' }, t('Alterada por {nome} em {d}.', { nome: k.updated_by || '—', d: fmt(k.updated_at) })) : null,
+      el('label', { class: 'sr', for: id }, isMail ? t('E-mail de contato do {nome}', { nome: info.name }) : t('Chave do {nome}', { nome: info.name })),
+      el('form', { class: 'keyform', autocomplete: 'off', onsubmit: submit }, inp, save, del));
+  };
+  box.replaceChildren(el('h2', { class: 'sec' }, 'Chaves de API para buscar resumos'),
+    el('p', null, 'O botão "Buscar resumo pelo DOI" consulta quatro bases públicas, nesta ordem: OpenAlex, PubMed, Semantic Scholar e Crossref. Todas funcionam sem chave, mas com limites menores; com chave, as consultas são recusadas com menos frequência.'),
+    el('p', { class: 'meta' }, t('Fila: as consultas saem uma de cada vez, no máximo uma chamada a cada {s} s, somando todas as bases e todas as revisões. Por isso a busca de um artigo pode levar alguns segundos.', { s: (Math.max(data.gapMs, 1) / 1000).toLocaleString(LANG) })),
+    el('p', { class: 'meta' }, 'Segurança: cada chave fica guardada cifrada no servidor e nunca volta para o navegador; aqui aparece só o final dela. Para trocar, cole a nova e salve.'),
+    el('ul', { class: 'keylist' }, data.keys.map(row)));
 }
 
 async function drawPeople(box) {

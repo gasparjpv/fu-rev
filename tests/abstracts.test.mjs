@@ -63,3 +63,19 @@ test('Semantic Scholar: no máximo 1 chamada/s, mesmo com buscas simultâneas, e
   assert.equal(s2.length, 3, '1 recusada + 2 aceitas');
   for (let i = 1; i < s2.length; i++) assert.ok(s2[i] - s2[i - 1] >= 1000, `intervalo ${s2[i] - s2[i - 1]}ms entre chamadas ao S2`);
 });
+
+test('fila global: no máximo 1 chamada por segundo, somando bases e buscas simultâneas', async () => {
+  const at = [];
+  const long = 'an abstract long enough to pass the minimum length check of the module';
+  const fake = async (url) => {
+    at.push(Date.now());
+    if (url.includes('openalex')) return json({ results: url.includes('10.7%2Fa') || url.includes('10.7/a') ? [{ doi: '10.7/a', abstract_inverted_index: Object.fromEntries(long.split(' ').map((w, i) => [w + i, [i]])) }] : [] });
+    if (url.includes('esearch')) return json({ esearchresult: { idlist: ['1'] } });
+    if (url.includes('efetch')) return text(PUBMED_XML.replace('10.2/PUB', '10.7/b'));
+    throw new Error('url inesperada ' + url);
+  };
+  const [a, b] = await Promise.all([findAbstracts([{ id: 1, doi: '10.7/a' }], { fetchImpl: fake }), findAbstracts([{ id: 2, doi: '10.7/b' }], { fetchImpl: fake })]);
+  assert.equal(a.found + b.found, 2);
+  assert.equal(at.length, 4, 'OpenAlex ×2, PubMed esearch + efetch');
+  for (let i = 1; i < at.length; i++) assert.ok(at[i] - at[i - 1] >= 990, `intervalo ${at[i] - at[i - 1]}ms`);
+});

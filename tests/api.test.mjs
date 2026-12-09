@@ -310,6 +310,33 @@ test('ver como: o admin vê exatamente o que o membro vê, sem poder alterar nad
   assert.equal((await j.req('GET', R1 + '/articles', null, { 'X-View-As': '99999' })).status, 404);
 });
 
+test('chaves de API: só o admin grava, ficam cifradas e nunca voltam ao navegador', async () => {
+  const j = await as('joao'), d = await as('daniel');
+  const SECRET = 'oa-secret-ABCD1234';
+  const g = (await j.req('GET', R1 + '/apikeys')).json;
+  assert.deepEqual(g.keys.map(k => k.provider), ['openalex', 'ncbi', 's2', 'crossrefMailto']);
+  assert.equal(g.gapMs, 1000, '1 chamada por segundo');
+  const put = await j.req('PUT', R1 + '/apikeys', { keys: { openalex: SECRET, crossrefMailto: 'pesquisa@exemplo.org' } });
+  assert.equal(put.status, 200);
+  const st = Object.fromEntries(put.json.keys.map(k => [k.provider, k]));
+  assert.equal(st.openalex.set, true); assert.equal(st.openalex.hint, '•••1234'); assert.equal(st.openalex.updated_by, 'João');
+  assert.equal(st.crossrefMailto.hint, 'p•••@exemplo.org'); assert.equal(st.ncbi.set, false);
+  assert.ok(!put.text.includes(SECRET) && !(await j.req('GET', R1 + '/apikeys')).text.includes(SECRET), 'o valor não volta');
+  for (const f of fs.readdirSync(dir).filter(f => f.startsWith('triagem.db'))) assert.ok(!fs.readFileSync(path.join(dir, f)).includes(SECRET), 'nada em texto puro em ' + f);
+  assert.equal(fs.statSync(path.join(dir, 'secret.key')).mode & 0o777, 0o600);
+  assert.equal((await j.req('PUT', R1 + '/apikeys', { keys: { s2: 'tem espaço no meio' } })).status, 400);
+  assert.equal((await j.req('PUT', R1 + '/apikeys', { keys: { crossrefMailto: 'nao-e-email' } })).status, 400);
+  assert.equal((await j.req('PUT', R1 + '/apikeys', { keys: { outra: 'abcdefghij' } })).status, 400);
+  assert.equal((await d.req('GET', R1 + '/apikeys')).status, 403);
+  assert.equal((await d.req('PUT', R1 + '/apikeys', { keys: { ncbi: 'abcdefghij' } })).status, 403);
+  const dan = (await j.req('GET', R1)).json.members.find(u => u.username === 'daniel');
+  assert.equal((await j.req('GET', R1 + '/apikeys', null, { 'X-View-As': String(dan.id) })).status, 403, '"Ver como" não abre as chaves');
+  const log = await j.req('GET', R1 + '/log');
+  assert.ok(log.text.includes('chaves_api') && !log.text.includes(SECRET), 'o log registra a troca, sem o valor');
+  const rm = (await j.req('PUT', R1 + '/apikeys', { keys: { openalex: null } })).json;
+  assert.equal(rm.keys.find(k => k.provider === 'openalex').set, false);
+});
+
 test('excluir revisão: só admin, exige o nome, apaga tudo e mantém o log', async () => {
   const d = await as('daniel'); const j = await as('joao'); const v = await as('orientador');
   const rev = (await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.name === 'Revisão do Daniel'), R = '/api/reviews/' + rev.id;

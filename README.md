@@ -38,6 +38,14 @@ Na aba **Artigos** o administrador envia um ou vários arquivos `.bib`. Antes de
 
 A mesma aba procura duplicados entre os artigos já importados. Ao escolher qual manter, os outros saem da triagem (as decisões ficam guardadas) e podem ser restaurados.
 
+## Resumos pelo DOI e chaves de API
+
+Quando um artigo não tem resumo, o administrador pode buscá-lo pelo DOI no próprio artigo. A busca consulta OpenAlex, PubMed, Semantic Scholar e Crossref, nessa ordem, e para na primeira que tiver o resumo.
+
+- **Fila:** todas as chamadas passam por uma fila única do servidor, no máximo 1 por segundo, somando todas as bases e todas as revisões, na ordem em que foram pedidas (`ABSTRACT_GAP_MS` muda o intervalo). Os limites próprios de cada base e o `Retry-After` das respostas 429 continuam valendo.
+- **Chaves por revisão:** em **Configuração → Chaves de API para buscar resumos**, o administrador da revisão cadastra as chaves (OpenAlex, NCBI/PubMed, Semantic Scholar) e o e-mail de contato do Crossref. A tela explica cada uma e traz o link de onde obtê-la. Sem chave na revisão, vale a do servidor (`OPENALEX_API_KEY` etc.), se houver.
+- **Armazenamento:** cada valor é cifrado com AES-256-GCM, ligado à revisão e à base, e nunca volta ao navegador: a tela mostra só o final. A chave-mestra vem de `SECRET_KEY` ou, na falta dela, de `secret.key` no diretório de dados (criado com permissão 0600). Em produção, prefira `SECRET_KEY`, para que um backup do banco não leve junto a chave que o decifra. O log registra quem alterou quais chaves, nunca os valores.
+
 ## Primeiro acesso
 
 - Na primeira inicialização, o admin master é criado com `ADMIN_USER`/`ADMIN_PASSWORD`. Se existir `seed/seed.json`, nasce também a revisão importada do Rayyan, com os 557 artigos, decisões, códigos e comentários, e as contas `daniel` e `artur` (senhas geradas, mostradas nos logs uma vez).
@@ -70,11 +78,12 @@ docker compose start
 Senhas com scrypt; sessões em cookie `HttpOnly` + `SameSite=Strict` (+ `Secure` em HTTPS); proteção contra CSRF
 (cabeçalho próprio + checagem de origem); limite de tentativas de login (8 por 15 min); CSP restritiva;
 todo texto exibido é escapado. O seletor "atuar em nome de" só existe para o administrador.
+Chaves de API cifradas com AES-256-GCM (chave-mestra em `SECRET_KEY` ou `data/secret.key`), visíveis só pelo final.
 
 ## Testes
 
 ```bash
-node --test tests/api.test.mjs    # 16 testes de API (papéis por revisão, importação, duplicados, critérios, CSV, limites)
+node --test tests/*.mjs           # API (papéis, importação, duplicados, critérios, CSV, chaves de API, limites) e busca de resumos (fila de 1 chamada/s)
 ```
 
 ## Estrutura

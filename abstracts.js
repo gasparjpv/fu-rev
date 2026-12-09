@@ -2,8 +2,11 @@
 // Busca de resumos (e autores) pelo DOI em bases públicas, nesta ordem:
 // OpenAlex (lotes de 50) → PubMed (lotes de 50) → Semantic Scholar (lotes de 400) → Crossref (um a um).
 // Cada base só recebe os DOIs que as anteriores não resolveram. Uma base que falha é pulada, sem derrubar as outras.
-// Respeita o limite de cada base (ver gapFor) com uma fila global por host, e o Retry-After das respostas 429.
-// Chaves opcionais (variáveis de ambiente): OPENALEX_API_KEY, NCBI_API_KEY, S2_API_KEY, CROSSREF_MAILTO.
+// Todas as chamadas passam por uma fila única do processo: no máximo 1 chamada por segundo, somando todas as
+// bases e todas as revisões, na ordem em que foram pedidas. Além disso, respeita o limite próprio de cada base
+// (ver gapFor) e o Retry-After das respostas 429.
+// Chaves opcionais: configuradas por revisão na tela (cifradas no banco) ou, como padrão do servidor, nas
+// variáveis de ambiente OPENALEX_API_KEY, NCBI_API_KEY, S2_API_KEY, CROSSREF_MAILTO.
 
 const UA = 'review-funnel/1.0 (triagem de revisoes sistematicas)';
 const MIN_ABSTRACT = 40;
@@ -40,14 +43,20 @@ function gapFor(host, keys) {
   if (host === 'api.openalex.org') return 110;
   return 0;
 }
+// Fila global: cada chamada reserva, na hora em que é pedida, o próximo horário livre (FIFO).
+// ABSTRACT_GAP_MS muda o intervalo (padrão 1000 ms = 1 chamada por segundo).
+const GLOBAL_GAP = Math.max(0, Number(process.env.ABSTRACT_GAP_MS ?? 1000)) || 0;
 const nextSlot = new Map();
+let nextGlobal = 0;
 function waitTurn(host, gap) {
-  if (!gap) return Promise.resolve();
   const now = Date.now();
-  const at = Math.max(now, nextSlot.get(host) || 0);
-  nextSlot.set(host, at + gap);
+  const at = Math.max(now, nextGlobal, gap ? nextSlot.get(host) || 0 : 0);
+  nextGlobal = at + GLOBAL_GAP;
+  if (gap) nextSlot.set(host, at + gap);
   return sleep(at - now);
 }
+// Quanto tempo, em ms, uma chamada pedida agora esperaria na fila.
+const queueWaitMs = () => Math.max(0, nextGlobal - Date.now());
 // Retry-After em segundos ou data HTTP; null se ausente ou inválido.
 function retryAfterMs(r) {
   const v = r.headers && typeof r.headers.get === 'function' ? r.headers.get('retry-after') : null;
@@ -156,7 +165,7 @@ async function crossref(dois, c) {
       if (m) out.set(d, { abstract: xmlText(m.abstract), authors: (m.author || []).map(a => [a.family, a.given].filter(Boolean).join(', ') || a.name).filter(Boolean).join('; ') });
     }
   };
-  await Promise.all([worker(), worker(), worker()]);
+  await worker(); // um por vez: a fila global já limita a 1 chamada/s
   return out;
 }
 
@@ -188,4 +197,4 @@ async function findAbstracts(items, { fetchImpl = fetch, keys = {}, onFound = ()
   return { total: byDoi.size, found: done.size, stats, errors };
 }
 
-module.exports = { findAbstracts, fromInverted, parsePubmed, xmlText, normDoi, retryAfterMs };
+module.exports = { GLOBAL_GAP, queueWaitMs, findAbstracts, fromInverted, parsePubmed, xmlText, normDoi, retryAfterMs };
