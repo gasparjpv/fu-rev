@@ -339,6 +339,7 @@ const EN = {
   '; substituiu {f}': '; replaced {f}', '; interrompida': '; stopped', 'p. {n}': 'p. {n}',
   'enviado manualmente': 'uploaded manually',
   'Baixar anotações dos PDFs da {etapa} (CSV)': 'Download PDF annotations for {etapa} (CSV)',
+  'Baixar anotações dos PDFs dos artigos da síntese (CSV)': 'Download PDF annotations for the synthesis articles (CSV)',
   'PDF maior que 25 MB.': 'PDF larger than 25 MB.', 'Substituir PDF': 'Replace PDF', 'Substituir': 'Replace',
   'Este artigo tem {n} anotações no PDF atual. Elas continuam, mas as marcações podem não coincidir com o novo arquivo. Substituir?': 'This article has {n} annotations on the current PDF. They are kept, but the highlights may not line up with the new file. Replace?',
   'PDF anexado.': 'PDF attached.', 'Enviar PDF': 'Upload PDF', 'PDF encontrado ({fonte}).': 'PDF found ({fonte}).',
