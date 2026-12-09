@@ -123,6 +123,19 @@ main.wrap{padding-top:26px;padding-bottom:64px}
 .btn:disabled{opacity:.5;cursor:not-allowed}
 .btn.sm{padding:4px 12px;min-height:32px;font-size:13.5px;border-radius:var(--r-sm)}
 input[type=text],input[type=search],input[type=password],input[type=email],input[type=date],select,textarea{font:inherit;font-size:15px;color:var(--ink);background:var(--surface);border:1.5px solid var(--line-2);border-radius:var(--r-sm);padding:8px 12px;min-width:0;min-height:40px;transition:border-color .15s}
+/* etapas */
+.stagebar{background:var(--surface);border-bottom:1px solid var(--line)}
+.stagebar .wrap{display:flex;align-items:center;gap:12px;padding-top:10px;padding-bottom:10px;flex-wrap:wrap}
+.stagebar .lbl{font-size:13px;color:var(--ink2);font-weight:600}
+.stagebar small{color:var(--ink2);font-weight:500;font-variant-numeric:tabular-nums}
+.nextrow{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;padding:8px 12px;border-radius:var(--r-sm);background:var(--soft);font-size:14px;color:var(--ink2)}
+.nextrow.in{background:var(--inc-bg);color:var(--inc);font-weight:600}
+.nextrow.pend{background:var(--mb-bg);color:var(--mb);font-weight:600}
+.nextrow small{font-weight:400;color:var(--ink2)}
+.note.next{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--ink);background:var(--inc-bg);border-color:color-mix(in srgb,var(--inc) 30%,transparent)}
+.stagelist{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:8px}
+.stagelist li{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.badge.stage{background:var(--inc-bg);color:var(--inc)}
 td.warnnum{color:var(--err);font-weight:700}
 .linkbtn{font:inherit;font-weight:600;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:var(--line-2);text-underline-offset:3px}
 .linkbtn:hover{text-decoration-color:currentColor}
@@ -577,3 +590,83 @@ dialog .okmsg{color:var(--ink);font-size:15.5px}
   .rgrid{grid-template-columns:1fr}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+/* ---------- PDF do texto completo: linha no cartão, leitor e anotações ---------- */
+.note.next .acts{display:inline-flex;align-items:center;gap:6px}
+.note.next .x{color:var(--ink2)}
+.unav{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin:0 0 14px;padding:8px 12px;max-width:68ch;font-size:14px;color:var(--warn-ink);background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:10px 4px 10px 4px}
+.unav small{display:block;margin-top:2px;color:inherit;opacity:.8}
+.pdfcount{display:flex;flex-direction:column;gap:4px}
+.pdfcount:empty{display:none}
+.pdfcount .link{align-self:flex-start;font-size:13px}
+.pdfrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:0 0 14px;padding:7px 12px;border:1.5px dashed var(--line-2);border-radius:10px 4px 10px 4px;max-width:68ch;font-size:14px}
+.pdfrow.has{border-style:solid;border-color:var(--line);background:var(--soft)}
+.btn:has(> .file:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
+.btn[aria-disabled=true]{opacity:.45;pointer-events:none}
+.row.center{justify-content:center}
+main.wrap.wide{max-width:1680px}
+.pdfview{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:24px;align-items:start}
+.pdfmain{display:flex;flex-direction:column;gap:10px;min-width:0}
+.pdfnav,.pdftools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pdfnav .sp,.pdftools .sp{flex:1}
+.pdftools .grp{display:inline-flex;align-items:center;gap:4px}
+.pdftools .grp .btn{min-width:34px;padding:4px 10px}
+.zoomind{min-width:50px;text-align:center;font-size:13px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.pgind{font-size:13.5px;color:var(--ink2);font-variant-numeric:tabular-nums;min-width:120px}
+.pdfmain .note{margin:0}
+.pdfpane{position:relative;height:calc(100vh - 230px);min-height:440px;overflow:auto;background:var(--soft);border:1px solid var(--line);border-radius:var(--r-lg);padding:16px;overscroll-behavior:contain}
+.pdfpane .empty{margin:24px auto;max-width:560px}
+.pages{display:flex;flex-direction:column;align-items:center;gap:16px;width:max-content;min-width:100%}
+.pg{position:relative;flex:none;background:#fff;box-shadow:0 1px 2px rgb(20 30 40 / .14),0 6px 18px rgb(20 30 40 / .08)}
+.pg canvas{display:block}
+.pg .hl{position:absolute;inset:0;pointer-events:none;z-index:2}
+.mk{position:absolute;border-radius:2px;mix-blend-mode:multiply}
+.mk.N{background:rgb(255 200 30 / .45)}
+.mk.I{background:rgb(127 166 227 / .55)}
+.mk.E{background:rgb(224 105 15 / .38)}
+.mk.pend{background:rgb(255 200 30 / .28);outline:1.5px dashed #9a7400}
+.mk.flash{animation:mkflash 1.8s var(--ease)}
+@keyframes mkflash{0%,55%{outline:3px solid #1b2430;outline-offset:2px}100%{outline:3px solid transparent;outline-offset:2px}}
+.selbtn{position:absolute;z-index:5;box-shadow:0 6px 18px rgb(0 0 0 / .22)}
+.pdfload{text-align:center;padding:48px 0}
+.pdfside{position:sticky;top:124px;max-height:calc(100vh - 140px);overflow:auto;scrollbar-width:thin;scrollbar-gutter:stable;padding:0 8px 12px 0;display:flex;flex-direction:column;gap:16px}
+.pdfside .card{margin:0;padding:16px 18px 12px 24px}
+.pdfside .card h3{font-size:17px}
+.notesec{background:var(--surface);border:1px solid var(--line);border-radius:var(--leaf-sm);padding:16px 18px}
+.notesec h2.sec{margin-bottom:8px}
+.ntlist{display:flex;flex-direction:column}
+.ntlist > .meta{margin:4px 0}
+.nt{--k:#c99a00;position:relative;padding:10px 0 10px 14px;border-top:1px solid var(--line)}
+.nt:first-child{border-top:0}
+.nt::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:3px;background:var(--k)}
+.nt.I{--k:var(--inc)} .nt.E{--k:var(--exc)}
+.nt .nh,.nform .nh{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12.5px;color:var(--ink2)}
+.nt .who b{color:var(--ink);font-weight:700}
+.pgn{font:inherit;font-weight:700;font-size:12.5px;cursor:pointer;border:1px solid var(--line-2);background:var(--surface);color:var(--ink);border-radius:999px;padding:1px 10px;min-height:26px}
+.pgn:hover{border-color:var(--ink)}
+.ncrit{font-weight:700} .ncrit.I{color:var(--inc)} .ncrit.E{color:var(--exc)}
+.nt blockquote,.nform blockquote{margin:6px 0 0;padding:0;font:italic 400 14px/1.5 var(--read);color:var(--ink);display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
+.nt blockquote{cursor:pointer}
+.nt .txt{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;font-size:14px}
+.nt .act{display:flex;gap:14px;margin-top:2px}
+.nt .act button{font:inherit;font-size:13px;background:none;border:0;color:var(--inc);cursor:pointer;padding:4px 0}
+.nt .act button:hover{text-decoration:underline}
+.nform{display:flex;flex-direction:column;gap:8px;padding:12px 14px;margin:0 0 12px;background:var(--soft);border-radius:12px 4px 12px 4px}
+.nform .nh b{color:var(--ink);font-size:14px}
+.nform textarea{min-height:84px}
+.nt .cite{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:4px;font-size:12.5px}
+.nt .cite code{font-size:12px;color:var(--ink2);background:var(--soft);border-radius:4px;padding:1px 6px;user-select:all}
+.nt .cite button{font:inherit;font-size:12.5px;background:none;border:0;color:var(--inc);cursor:pointer;padding:2px 0}
+.nt .cite button:hover{text-decoration:underline}
+.ntexp{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.ntexp .meta{flex-basis:100%;font-size:12.5px}
+.nform .seg{flex-wrap:wrap}
+.fl{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--ink2)}
+.irow.pdfmatch{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,340px);gap:12px;align-items:center;cursor:default}
+.irow.pdfmatch select{width:100%}
+@media (max-width:1180px){ .pdfview{grid-template-columns:minmax(0,1fr) 340px} }
+@media (max-width:980px){
+  .pdfview{grid-template-columns:1fr}
+  .pdfpane{height:72vh}
+  .pdfside{position:static;max-height:none;overflow:visible;padding:0}
+}

@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS reviews(
   description TEXT NOT NULL DEFAULT '',
   published INTEGER NOT NULL DEFAULT 0,
   created_by INTEGER REFERENCES users(id),
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  stage INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS members(
   review_id INTEGER NOT NULL REFERENCES reviews(id),
@@ -84,10 +85,11 @@ CREATE TABLE IF NOT EXISTS dup_ignore(
 CREATE TABLE IF NOT EXISTS decisions(
   article_id INTEGER NOT NULL REFERENCES articles(id),
   user_id INTEGER NOT NULL REFERENCES users(id),
+  stage INTEGER NOT NULL DEFAULT 1,
   dec TEXT NOT NULL CHECK(dec IN ('I','E','M')),
   codes TEXT NOT NULL DEFAULT '[]',
   updated_at TEXT NOT NULL,
-  PRIMARY KEY(article_id, user_id)
+  PRIMARY KEY(article_id, user_id, stage)
 );
 CREATE TABLE IF NOT EXISTS comments(
   id INTEGER PRIMARY KEY,
@@ -95,8 +97,57 @@ CREATE TABLE IF NOT EXISTS comments(
   user_id INTEGER NOT NULL REFERENCES users(id),
   text TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  edited_at TEXT,
+  stage INTEGER NOT NULL DEFAULT 1
+);
+-- Escolha manual de quem passa para a etapa seguinte: pick=1 entra, pick=0 fica de fora.
+-- Sem linha aqui, vale a regra automática (incluídos e talvez da etapa anterior).
+CREATE TABLE IF NOT EXISTS stage_picks(
+  review_id INTEGER NOT NULL REFERENCES reviews(id),
+  stage INTEGER NOT NULL,
+  article_id INTEGER NOT NULL REFERENCES articles(id),
+  pick INTEGER NOT NULL CHECK(pick IN (0,1)),
+  user_id INTEGER REFERENCES users(id),
+  ts TEXT NOT NULL,
+  PRIMARY KEY(review_id, stage, article_id)
+);
+-- Texto completo não obtido (PRISMA: "reports not retrieved"): sai da triagem da etapa, com o motivo.
+CREATE TABLE IF NOT EXISTS not_retrieved(
+  review_id INTEGER NOT NULL REFERENCES reviews(id),
+  stage INTEGER NOT NULL,
+  article_id INTEGER NOT NULL REFERENCES articles(id),
+  reason TEXT NOT NULL,
+  user_id INTEGER REFERENCES users(id),
+  ts TEXT NOT NULL,
+  PRIMARY KEY(review_id, stage, article_id)
+);
+-- PDF do texto completo de cada artigo (o arquivo fica em DATA_DIR/pdfs/<revisão>/<artigo>.pdf).
+CREATE TABLE IF NOT EXISTS article_pdfs(
+  article_id INTEGER PRIMARY KEY REFERENCES articles(id),
+  review_id INTEGER NOT NULL REFERENCES reviews(id),
+  filename TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  source TEXT NOT NULL,
+  url TEXT NOT NULL DEFAULT '',
+  uploaded_by INTEGER REFERENCES users(id),
+  uploaded_at TEXT NOT NULL
+);
+-- Anotações no PDF: trecho marcado (quote + retângulos normalizados 0..1 na página), nota e critério.
+CREATE TABLE IF NOT EXISTS annotations(
+  id INTEGER PRIMARY KEY,
+  article_id INTEGER NOT NULL REFERENCES articles(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  stage INTEGER NOT NULL,
+  page INTEGER NOT NULL,
+  quote TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  code TEXT NOT NULL DEFAULT '',
+  rects TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
   edited_at TEXT
 );
+CREATE INDEX IF NOT EXISTS annotations_article ON annotations(article_id, stage);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY,
@@ -215,6 +266,25 @@ if (!columns('users').includes('last_seen')) {
   db.exec('ALTER TABLE users ADD COLUMN last_seen TEXT');
   db.exec("UPDATE users SET last_seen=(SELECT MAX(ts) FROM log WHERE log.actor_id=users.id AND log.action='login')");
 }
+// Etapas (1 = título e resumo, 2 = texto completo): decisões, comentários e publicação passam a valer por etapa.
+if (!columns('reviews').includes('stage')) db.exec('ALTER TABLE reviews ADD COLUMN stage INTEGER NOT NULL DEFAULT 1');
+if (!columns('comments').includes('stage')) db.exec('ALTER TABLE comments ADD COLUMN stage INTEGER NOT NULL DEFAULT 1');
+// BibTeX completo do artigo (Crossref, pelo DOI), guardado quando o artigo recebe a primeira anotação.
+if (!columns('articles').includes('bibtex')) db.exec("ALTER TABLE articles ADD COLUMN bibtex TEXT NOT NULL DEFAULT ''");
+if (!columns('decisions').includes('stage')) {
+  // A chave primária muda (artigo, pessoa) → (artigo, pessoa, etapa): o SQLite exige recriar a tabela.
+  db.exec('PRAGMA foreign_keys=OFF');
+  db.exec('BEGIN');
+  try {
+    db.exec(`CREATE TABLE decisions_v3(
+      article_id INTEGER NOT NULL REFERENCES articles(id), user_id INTEGER NOT NULL REFERENCES users(id),
+      stage INTEGER NOT NULL DEFAULT 1, dec TEXT NOT NULL CHECK(dec IN ('I','E','M')), codes TEXT NOT NULL DEFAULT '[]',
+      updated_at TEXT NOT NULL, PRIMARY KEY(article_id, user_id, stage))`);
+    db.exec('INSERT INTO decisions_v3(article_id,user_id,stage,dec,codes,updated_at) SELECT article_id,user_id,1,dec,codes,updated_at FROM decisions');
+    db.exec('DROP TABLE decisions; ALTER TABLE decisions_v3 RENAME TO decisions;');
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
 db.exec('PRAGMA foreign_keys=ON');
 
 // Carga inicial: admin master sempre; a revisão importada do Rayyan, se seed/seed.json existir. Só roda uma vez.
@@ -277,4 +347,4 @@ async function seedIfEmpty(log = console.log) {
   log('');
 }
 
-module.exports = { db, now, hashPassword, verifyPassword, getSetting, setSetting, addLog, seedIfEmpty };
+module.exports = { db, DATA_DIR, now, hashPassword, verifyPassword, getSetting, setSetting, addLog, seedIfEmpty };

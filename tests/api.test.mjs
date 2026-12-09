@@ -36,7 +36,7 @@ const as = async (u) => {
 
 before(async () => {
   pw.joao = 'senha-do-admin-123';
-  proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server.js'], { cwd: path.resolve('.'), env: { ...process.env, PORT, DATA_DIR: dir, ADMIN_PASSWORD: pw.joao } });
+  proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server.js'], { cwd: path.resolve('.'), env: { ...process.env, PORT, DATA_DIR: dir, ADMIN_PASSWORD: pw.joao, BIBTEX_FETCH: 'off' } });
   let out = ''; proc.stdout.on('data', d => { out += d; }); proc.stderr.on('data', d => { process.stderr.write(d); });
   await until(async () => { const r = await fetch(BASE + '/api/health'); if (!r.ok) throw new Error('x'); });
   for (const u of ['daniel', 'artur']) pw[u] = new RegExp(`usuário: ${u}\\s+senha: (\\S+)`).exec(out)[1];
@@ -395,6 +395,176 @@ test('nova revisão: chaves digitadas ou copiadas de outra revisão que a pessoa
   assert.equal((await d.req('POST', '/api/reviews', { name: 'Copiando de fora', keysFrom: 1 })).status, 403);
   assert.ok(!(await names(d)).includes('Copiando de fora'), 'não copia de revisão que não administra');
   assert.equal((await j.req('DELETE', '/api/reviews/' + c.json.id, { confirm: 'Com chaves' })).status, 200);
+});
+
+test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async () => {
+  const j = await as('joao'), d = await as('daniel'), a = await as('artur');
+  const rid = (await j.req('POST', '/api/reviews', { name: 'Etapas', screens: false, criteria: [{ kind: 'I', short: 'Adultos', full: '' }, { kind: 'E', short: 'Animais', full: '' }] })).json.id, R = '/api/reviews/' + rid;
+  assert.equal((await j.req('POST', R + '/import', { files: [{ name: 'e.bib', text: BIB_A }], skip: [] })).json.added, 3);
+  for (const u of ['daniel', 'artur']) assert.equal((await j.req('POST', R + '/members', { username: u, role: 'reviewer' })).status, 200);
+  const ids = (await j.req('GET', R + '/articles')).json.articles.map(x => x.id);
+  const decide = (u, aid, dec, extra = {}) => u.req('PUT', '/api/articles/' + aid + '/decision', { dec, codes: [], ...extra });
+  for (const u of [d, a]) { await decide(u, ids[0], 'I'); await decide(u, ids[1], 'M'); await decide(u, ids[2], 'E'); }
+  let rv = (await j.req('GET', R)).json;
+  assert.equal(rv.review.stage, 1); assert.deepEqual(rv.next, { num: 2, articles: 1 }, 'só o incluído passa sozinho');
+  let arts = (await j.req('GET', R + '/articles')).json.articles;
+  assert.deepEqual(arts.map(x => x.next.in), [true, false, false], 'talvez fica de fora até ser enviado');
+  assert.equal((await d.req('GET', R + '/articles')).json.articles[0].next, undefined, 'revisor sem publicação não vê a seleção');
+  // Um a um: o talvez entra (decidido em colegiado); o excluído entra e depois sai.
+  assert.equal((await d.req('PUT', R + '/stages/2/picks/' + ids[1], { pick: true })).status, 403, 'só o admin escolhe');
+  let pk = (await j.req('PUT', R + '/stages/2/picks/' + ids[1], { pick: true })).json;
+  assert.equal(pk.in, true); assert.equal(pk.count, 2);
+  pk = (await j.req('PUT', R + '/stages/2/picks/' + ids[2], { pick: true })).json;
+  assert.equal(pk.in, true); assert.equal(pk.count, 3);
+  pk = (await j.req('PUT', R + '/stages/2/picks/' + ids[2], { pick: false })).json;
+  assert.equal(pk.in, false); assert.equal(pk.count, 2);
+  arts = (await j.req('GET', R + '/articles')).json.articles;
+  assert.deepEqual(arts.map(x => [x.next.in, x.next.pick]), [[true, null], [true, 1], [false, 0]]);
+  // Iniciar exige publicar a etapa atual.
+  assert.equal((await j.req('POST', R + '/stages', {})).status, 409);
+  assert.equal((await j.req('PATCH', R, { published: true })).status, 200);
+  assert.equal((await d.req('POST', R + '/stages', {})).status, 403);
+  assert.deepEqual((await j.req('POST', R + '/stages', {})).json, { stage: 2, articles: 2 });
+  // Desfazer enquanto a etapa 2 está vazia; depois, iniciar de novo.
+  assert.equal((await j.req('DELETE', R + '/stages/2')).status, 200);
+  rv = (await j.req('GET', R)).json; assert.equal(rv.review.stage, 1); assert.equal(rv.review.published, true);
+  assert.equal((await j.req('POST', R + '/stages', {})).status, 200);
+  rv = (await j.req('GET', R)).json;
+  assert.equal(rv.review.stage, 2); assert.equal(rv.review.published, false, 'a etapa nova começa sem publicação');
+  assert.deepEqual(rv.stages.map(x => [x.num, x.articles, x.published]), [[1, 3, true], [2, 2, false]]);
+  assert.equal(rv.next, null, 'não há etapa 3');
+  // Etapa 2: só os escolhidos, sem decisões ainda.
+  let s2 = (await d.req('GET', R + '/articles')).json;
+  assert.equal(s2.stage, 2); assert.equal(s2.closed, false);
+  assert.deepEqual(s2.articles.map(x => x.id), [ids[0], ids[1]]); assert.ok(s2.articles.every(x => !x.mine));
+  assert.equal((await decide(d, ids[0], 'I', { stage: 2 })).status, 200);
+  assert.equal((await decide(d, ids[2], 'I')).status, 409, 'artigo fora da etapa 2');
+  assert.equal((await decide(d, ids[0], 'E', { stage: 1 })).status, 409, 'etapa 1 travada');
+  assert.equal((await d.req('POST', '/api/articles/' + ids[0] + '/comments', { text: 'texto completo lido', stage: 2 })).status, 200);
+  assert.equal((await d.req('POST', '/api/articles/' + ids[0] + '/comments', { text: 'atrasado', stage: 1 })).status, 409);
+  // Etapa 1: encerrada, visível para todos, decisões intactas.
+  const s1 = (await d.req('GET', R + '/articles?stage=1')).json;
+  assert.equal(s1.closed, true); assert.equal(s1.published, true); assert.equal(s1.articles.length, 3);
+  assert.equal(s1.articles[0].mine.dec, 'I'); assert.equal(s1.articles[0].status, 'incluido_consenso');
+  assert.equal((await d.req('GET', R + '/articles?stage=3')).status, 404);
+  const s2d = (await d.req('GET', R + '/articles')).json.articles;
+  assert.equal(s2d[0].mine.dec, 'I'); assert.equal(s2d[0].others, undefined, 'etapa 2 sem publicação: só o que é seu');
+  // Não desfaz com decisões; não importa artigos novos; CSV por etapa; resumo da lista.
+  assert.equal((await j.req('DELETE', R + '/stages/2')).status, 409);
+  assert.equal((await j.req('POST', R + '/import', { files: [{ name: 'n.bib', text: BIB_A }], skip: [] })).status, 409);
+  const csv1 = (await j.req('GET', R + '/export/decisoes.csv?stage=1')).text;
+  assert.match(csv1, /Vai para a etapa 2/);
+  assert.equal((await j.req('GET', R + '/export/decisoes.csv?stage=2')).text.trim().split('\n').length, 3, 'cabeçalho + 2 artigos');
+  const sum = (await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.id === rid);
+  assert.equal(sum.stage, 2); assert.equal(sum.articles, 2); assert.equal(sum.done, 1);
+  assert.equal((await d.req('GET', R + '/members')).status, 403);
+  const mem = (await j.req('GET', R + '/members')).json;
+  assert.equal(mem.total, 2); assert.equal(mem.members.find(m => m.username === 'daniel').decisions, 1);
+  assert.ok((await j.req('GET', R + '/log')).text.includes('etapa_iniciada'));
+  // Texto completo não obtido: só o admin, só na etapa atual (≥ 2); o artigo sai da contagem.
+  const NA = R + '/stages/2/unavailable/' + ids[1];
+  assert.equal((await d.req('PUT', NA, { reason: 'sem acesso' })).status, 403);
+  assert.equal((await j.req('PUT', R + '/stages/1/unavailable/' + ids[1], { reason: 'sem acesso' })).status, 409);
+  assert.equal((await j.req('PUT', R + '/stages/2/unavailable/' + ids[2], { reason: 'sem acesso' })).status, 404, 'artigo fora da etapa');
+  assert.equal((await j.req('PUT', NA, { reason: 'x' })).status, 400, 'motivo curto demais');
+  const na = (await j.req('PUT', NA, { reason: 'Não disponível nem pelo acesso institucional' })).json;
+  assert.equal(na.unavailable.reason, 'Não disponível nem pelo acesso institucional');
+  assert.equal((await decide(d, ids[1], 'I', { stage: 2 })).status, 409, 'artigo fora da triagem');
+  const ja = (await j.req('GET', R + '/articles')).json.articles.find(x => x.id === ids[1]);
+  assert.equal(ja.status, 'nao_obtido'); assert.ok(ja.unavailable);
+  assert.ok((await d.req('GET', R + '/articles')).json.articles.find(x => x.id === ids[1]).unavailable, 'revisores também veem');
+  assert.equal((await j.req('GET', R + '/members')).json.total, 1);
+  const sumNa = (await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.id === rid);
+  assert.equal(sumNa.articles, 1); assert.equal(sumNa.done, 1);
+  const pd = (await j.req('GET', R + '/pdfs')).json;
+  assert.equal(pd.total, 1); assert.equal(pd.unavailable, 1);
+  assert.match((await j.req('GET', R + '/export/decisoes.csv?stage=2')).text, /Não disponível nem pelo acesso institucional/);
+  assert.equal((await j.req('DELETE', R + '/stages/2')).status, 409);
+  assert.equal((await j.req('DELETE', NA)).status, 200);
+  assert.equal((await j.req('GET', R + '/articles')).json.articles.find(x => x.id === ids[1]).unavailable, null);
+  assert.equal((await j.req('GET', R + '/members')).json.total, 2);
+  assert.match((await j.req('GET', R + '/log')).text, /texto_nao_obtido_desfeito/);
+  assert.equal((await j.req('DELETE', R, { confirm: 'Etapas' })).status, 200);
+});
+
+const PDF_MIN = Buffer.from('%PDF-1.4\n1 0 obj << >> endobj\n' + '%'.repeat(120) + '\n%%EOF\n');
+test('PDFs e anotações: só o admin anexa; todos leem; revisores (inclusive o desempate) anotam', async () => {
+  const j = await as('joao'), d = await as('daniel'), a = await as('artur'), v = await as('orientador');
+  const rid = (await j.req('POST', '/api/reviews', { name: 'PDFs', screens: false, criteria: [{ kind: 'I', short: 'Adultos', full: '' }, { kind: 'E', short: 'Animais', full: '' }] })).json.id, R = '/api/reviews/' + rid;
+  await j.req('POST', R + '/import', { files: [{ name: 'p.bib', text: BIB_A }], skip: [] });
+  const ids = (await j.req('GET', R + '/articles')).json.articles.map(x => x.id);
+  const P = '/api/articles/' + ids[0], N = P + '/annotations', b64 = PDF_MIN.toString('base64');
+  assert.equal((await v.req('GET', P + '/pdf')).status, 404, 'quem não é membro não vê');
+  for (const u of ['daniel', 'artur']) assert.equal((await j.req('POST', R + '/members', { username: u, role: 'reviewer' })).status, 200);
+  assert.equal((await j.req('POST', R + '/members', { username: 'orientador', role: 'viewer' })).status, 200);
+  assert.equal((await d.req('GET', P + '/pdf')).status, 404, 'ainda sem PDF');
+  assert.equal((await v.req('PUT', P + '/pdf', { name: 'x.pdf', data: b64 })).status, 403, 'visualizador não anexa');
+  assert.equal((await d.req('PUT', P + '/pdf', { name: 'x.pdf', data: b64 })).status, 403, 'revisor não anexa');
+  assert.equal((await d.req('POST', P + '/pdf/fetch', {})).status, 403, 'revisor não busca');
+  assert.equal((await j.req('PUT', P + '/pdf', { name: 'x.pdf', data: Buffer.from('<html>'.repeat(30)).toString('base64') })).status, 400, 'só PDF');
+  const up = await j.req('PUT', P + '/pdf', { name: 'Silva 2024.pdf', data: b64 });
+  assert.equal(up.status, 200); assert.equal(up.json.pdf.size, PDF_MIN.length); assert.equal(up.json.pdf.source, 'envio');
+  const r = await fetch(BASE + P + '/pdf', { headers: { Cookie: v.cookie, 'Accept-Encoding': 'gzip' } });
+  assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'application/pdf'); assert.equal(r.headers.get('content-encoding'), null);
+  assert.match(r.headers.get('content-disposition'), /^inline/);
+  assert.ok(Buffer.from(await r.arrayBuffer()).equals(PDF_MIN));
+  assert.equal((await j.req('GET', R + '/articles')).json.articles[0].pdf.name, 'Silva 2024.pdf');
+  assert.equal((await j.req('POST', P + '/pdf/fetch', {})).json.found, true, 'já tem PDF: não busca de novo');
+  const st = (await j.req('GET', R + '/pdfs')).json;
+  assert.equal(st.total, 3); assert.equal(st.withPdf, 1); assert.equal(st.searched, false, 'nenhuma busca em lote ainda');
+  assert.equal((await d.req('GET', R + '/pdfs')).status, 403, 'lote só para o admin');
+  // Anotações: validação
+  const n1 = await d.req('POST', N, { page: 1, quote: ' Deep  learning\n para TC ', note: 'ver métodos', code: 'E1', rects: [[0.1, 0.2, 0.5, 0.02]], stage: 1 });
+  assert.equal(n1.status, 200); assert.equal(n1.json.annotation.quote, 'Deep learning para TC'); assert.deepEqual(n1.json.annotation.rects, [[0.1, 0.2, 0.5, 0.02]]);
+  assert.equal((await d.req('POST', N, { page: 1, note: 'x', code: 'X9' })).status, 400, 'critério da revisão');
+  assert.equal((await d.req('POST', N, { page: 1 })).status, 400, 'trecho ou nota');
+  assert.equal((await d.req('POST', N, { page: 1, note: 'x', rects: [[2, 0, 0, 0]] })).status, 400, 'marcação dentro da página');
+  assert.equal((await d.req('POST', N, { page: 0, note: 'x' })).status, 400);
+  assert.equal((await v.req('POST', N, { page: 1, note: 'x' })).status, 403, 'visualizador não anota');
+  const art = (await j.req('GET', R + '/members')).json.members.find(m => m.username === 'artur').id;
+  assert.equal((await j.req('PATCH', R + '/members/' + art, { tiebreaker: true })).status, 200);
+  assert.equal((await fetch(BASE + P + '/pdf', { headers: { Cookie: a.cookie } })).status, 200, 'desempate lê o PDF');
+  assert.equal((await a.req('POST', N, { page: 2, note: 'nota do Artur' })).status, 200, 'desempate anota');
+  // Sem publicação: cada revisor vê só as suas; admin e visualizador veem todas.
+  assert.deepEqual((await d.req('GET', N)).json.annotations.map(x => x.user), ['Daniel']);
+  assert.equal((await j.req('GET', N)).json.annotations.length, 2);
+  assert.equal((await v.req('GET', N)).json.annotations.length, 2);
+  assert.equal((await d.req('GET', R + '/articles')).json.articles[0].notes, 1);
+  assert.equal((await j.req('GET', R + '/articles')).json.articles[0].notes, 2);
+  const dan = (await j.req('GET', R + '/members')).json.members.find(m => m.username === 'daniel').id;
+  assert.equal((await j.req('GET', N, null, { 'X-View-As': String(dan) })).json.annotations.length, 1, 'ver como: o que o Daniel vê');
+  assert.equal((await j.req('GET', P + '/pdf', null, { 'X-View-As': String(dan) })).status, 200);
+  // Para o texto final: chave de citação, Markdown com citações Pandoc e BibTeX (cada um vê o que pode ver).
+  assert.equal((await d.req('GET', N)).json.citekey, 'silva2024');
+  const md = (await j.req('GET', R + '/export/anotacoes.md')).text;
+  assert.match(md, /> "Deep learning para TC" \[@silva2024, p\. 1\]/); assert.match(md, /nota do Artur/);
+  assert.doesNotMatch((await d.req('GET', R + '/export/anotacoes.md')).text, /nota do Artur/, 'sem publicação: só as próprias');
+  const bib = (await d.req('GET', R + '/export/referencias.bib')).text;
+  assert.match(bib, /@article\{silva2024,/); assert.match(bib, /title = \{\{Deep Learning for CT Stroke Detection\}\}/);
+  assert.equal((bib.match(/@article/g) || []).length, 1, 'só os artigos anotados');
+  assert.match((await j.req('GET', R + '/export/anotacoes.csv')).text, /\[@silva2024, p\. 1\]/);
+  // Editar e remover: só o autor ou o admin.
+  const id1 = n1.json.annotation.id;
+  assert.equal((await a.req('PUT', '/api/annotations/' + id1, { note: 'x' })).status, 403);
+  const ed = (await d.req('PUT', '/api/annotations/' + id1, { note: 'métodos ok', code: '' })).json.annotation;
+  assert.equal(ed.note, 'métodos ok'); assert.equal(ed.code, ''); assert.ok(ed.edited_at);
+  assert.equal((await d.req('PUT', '/api/annotations/' + id1, { note: '' })).status, 200, 'com trecho, a nota pode ficar vazia');
+  const csv = (await j.req('GET', R + '/export/anotacoes.csv')).text;
+  assert.match(csv, /Deep learning para TC/); assert.match(csv, /nota do Artur/);
+  assert.equal((await d.req('GET', R + '/export/anotacoes.csv')).status, 403);
+  const acts = (await j.req('GET', R + '/log?limit=50')).json.rows.map(x => x.action);
+  for (const k of ['pdf_anexado', 'anotacao_criada', 'anotacao_editada']) assert.ok(acts.includes(k), k);
+  // Remover o PDF: só quem anexou ou o admin; as anotações ficam.
+  assert.equal((await d.req('DELETE', P + '/pdf')).status, 403, 'revisor não remove');
+  assert.equal((await j.req('DELETE', P + '/pdf')).status, 200);
+  assert.equal((await d.req('GET', P + '/pdf')).status, 404);
+  assert.equal((await d.req('DELETE', '/api/annotations/' + id1)).status, 200);
+  assert.equal((await j.req('GET', N)).json.annotations.length, 1);
+  // Excluir a revisão apaga PDFs e anotações.
+  assert.equal((await j.req('PUT', P + '/pdf', { name: 'de novo.pdf', data: b64 })).status, 200);
+  const del = (await j.req('DELETE', R, { confirm: 'PDFs' })).json;
+  assert.equal(del.pdfs, 1); assert.equal(del.anotacoes, 1);
+  assert.ok(!fs.existsSync(path.join(dir, 'pdfs', String(rid))), 'pasta de PDFs da revisão apagada');
 });
 
 test('acessos: admin da revisão vê só as pessoas dela; admin master vê todas as contas', async () => {

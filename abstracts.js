@@ -197,4 +197,4 @@ async function findAbstracts(items, { fetchImpl = fetch, keys = {}, onFound = ()
   return { total: byDoi.size, found: done.size, stats, errors };
 }
 
-module.exports = { GLOBAL_GAP, queueWaitMs, findAbstracts, fromInverted, parsePubmed, xmlText, normDoi, retryAfterMs };
+module.exports = { GLOBAL_GAP, UA, waitTurn, gapFor, queueWaitMs, findAbstracts, fromInverted, parsePubmed, xmlText, normDoi, retryAfterMs };

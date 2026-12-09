@@ -1,6 +1,6 @@
 'use strict';
 /* Triagem colaborativa — interface (sem frameworks). Todo texto vindo do servidor entra via textContent.
-   Rotas: #/ (revisões) · #/nova · #/usuarios (admin master) · #/r/<id>/<triagem|resumo|log|artigos|config> */
+   Rotas: #/ (revisões) · #/nova · #/usuarios (admin master) · #/r/<id>/<triagem|resumo|log|artigos|config> · #/r/<id>/pdf/<artigo> */
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, props, ...kids) => {
   const e = document.createElement(tag);
@@ -25,6 +25,7 @@ const STATUS = {
   incluido_consenso: 'Incluído (consenso)', excluido_consenso: 'Excluído (consenso)', duvida_consenso: 'Em dúvida (consenso)',
   incluido_desempate: 'Incluído (desempate)', excluido_desempate: 'Excluído (desempate)', talvez_desempate: 'Talvez (desempate)',
   aguardando_desempate: 'Aguardando desempate', aguardando_revisor: 'Aguardando outro revisor', pendente: 'Sem decisões',
+  nao_obtido: 'Texto completo não obtido',
 };
 const ACTION = {
   decisao: 'Decisão', comentario_criado: 'Comentário', comentario_editado: 'Comentário editado', comentario_removido: 'Comentário removido',
@@ -32,12 +33,22 @@ const ACTION = {
   nao_duplicado: 'Não são duplicados', publicacao: 'Publicação', despublicacao: 'Despublicação', revisao_criada: 'Revisão criada', revisao_alterada: 'Revisão alterada',
   criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI', chaves_api: 'Chaves de API alteradas',
   usuario_alterado: 'Conta alterada', senha_redefinida: 'Senha redefinida',
+  etapa_iniciada: 'Etapa iniciada', etapa_desfeita: 'Início de etapa desfeito', etapa_escolha: 'Escolha para a próxima etapa',
+  pdf_anexado: 'PDF anexado', pdf_removido: 'PDF removido', pdfs_buscados: 'PDFs buscados em acesso aberto',
+  texto_nao_obtido: 'Texto completo não obtido', texto_nao_obtido_desfeito: 'Texto não obtido desfeito (voltou à triagem)',
+  anotacao_criada: 'Anotação no PDF', anotacao_editada: 'Anotação editada', anotacao_removida: 'Anotação removida',
 };
 // Eventos de acesso (aba Acessos do log e página Contas).
 const ACCESS = { login: 'Entrou com a senha', acesso: 'Voltou ao sistema', logout: 'Saiu', login_falhou: 'Senha incorreta', senha_alterada: 'Criou ou trocou a senha', senha_redefinida: 'Senha redefinida' };
-const PUBLIC_ACTIONS = ['decisao', 'comentario_criado', 'comentario_editado', 'comentario_removido', 'importacao'];
+const PUBLIC_ACTIONS = ['decisao', 'comentario_criado', 'comentario_editado', 'comentario_removido', 'importacao', 'anotacao_criada', 'anotacao_editada', 'anotacao_removida'];
 const PAGE = 30;
-const FILTERS = () => ({ q: '', mine: 'all', code: '', queue: false, status: '', reveal: false });
+const MAYBE = new Set(['duvida_consenso', 'talvez_desempate']);
+const FILTERS = () => ({ q: '', mine: 'all', code: '', queue: false, status: '', reveal: false, next: '', pdf: '' });
+// Artigos que contam na triagem: os de texto completo não obtido saíram dela.
+const screened = () => S.articles.filter(a => !a.unavailable);
+// Etapas da revisão: a 1 é a triagem de título e resumo; a 2, a leitura do texto completo.
+const STAGE_NAME = { 1: 'Título e resumo', 2: 'Texto completo' };
+const stageLabel = (n) => t('Etapa {n}', { n }) + ' · ' + t(STAGE_NAME[n] || '');
 
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* */ } } };
 const S = {
@@ -62,8 +73,10 @@ function toast(msg, err, ms) {
   const b = $('#toast'); b.textContent = t(msg); b.className = 'show' + (err ? ' err' : '');
   clearTimeout(toastT); toastT = setTimeout(() => { b.className = ''; }, ms || (err ? 5000 : 1800));
 }
+// "Ver como": vale para as leituras da revisão e para o PDF e as anotações de um artigo.
+const vaHeader = (path) => S.viewAs && S.rid && (path === R() || path.startsWith(R() + '/') || path.startsWith(R() + '?') || /^\/api\/articles\/\d+\/(pdf|annotations)\b/.test(path)) ? { 'X-View-As': String(S.viewAs) } : {};
 async function api(path, { method = 'GET', body } = {}) {
-  const va = S.viewAs && S.rid && (path === R() || path.startsWith(R() + '/') || path.startsWith(R() + '?')) ? { 'X-View-As': String(S.viewAs) } : {};
+  const va = vaHeader(path);
   const r = await fetch(path, { method, credentials: 'same-origin', headers: { 'X-Requested-With': 'review-funnel', ...va, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && !path.endsWith('/login')) { S.user = null; renderLogin(); throw new Error(t(j.error || 'Sessão expirada.')); }
@@ -225,8 +238,12 @@ const editable = () => S.rb.screeners.includes(S.targetId);
 // Pode decidir, comentar e buscar resumo: nunca durante o "Ver como".
 const canWrite = () => !viewing() && editable();
 // Decidir: além de poder escrever, a revisão não pode estar publicada (publicada = decisões travadas).
-const canDecide = () => canWrite() && !S.rb.review.published;
-const showOthers = () => S.rb.seesAll && (S.rb.review.published || !me().canAdmin || S.f.reveal || !editable());
+const canDecide = () => canWrite() && !S.pub;
+// Etapa encerrada (anterior à atual): tudo travado e visível para todos.
+const closed = () => !!S.closed;
+const seesAll = () => S.rb.seesAll || closed();
+const showOthers = () => seesAll() && (S.pub || !me().canAdmin || S.f.reveal || !editable());
+const curStage = () => S.rb.review.stage || 1;
 const R = (p = '') => '/api/reviews/' + S.rid + p;
 const roleLabel = () => roleLabelOf(me());
 const roleLabelOf = (m) => {
@@ -249,7 +266,7 @@ function renderLogin(msg) {
     el('button', { class: 'btn pri', type: 'submit' }, 'Entrar'), err);
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); err.textContent = '';
-    try { await api('/api/login', { method: 'POST', body: { username: u.value, password: p.value } }); await start(p.value); }
+    try { await api('/api/login', { method: 'POST', body: { username: u.value, password: p.value } }); clearSessNotes(); await start(p.value); }
     catch (x) { err.textContent = x.message; p.value = ''; p.focus(); }
   });
   const v = vesselEl();
@@ -270,6 +287,7 @@ async function start(loginPw) {
 }
 function parseHash() {
   const p = location.hash.replace(/^#\/?/, '').split('/');
+  if (p[0] === 'r' && /^\d+$/.test(p[1] || '') && p[2] === 'pdf' && /^\d+$/.test(p[3] || '')) return { rid: Number(p[1]), view: 'leitor', aid: Number(p[3]) };
   if (p[0] === 'r' && /^\d+$/.test(p[1] || '')) return { rid: Number(p[1]), view: ['triagem', 'resumo', 'log', 'artigos', 'config'].includes(p[2]) ? p[2] : 'triagem' };
   if (p[0] === 'nova') return { view: 'nova' };
   if (p[0] === 'usuarios') return { view: 'usuarios' };
@@ -281,7 +299,7 @@ async function route() {
     if (S.rid !== t.rid || !S.rb) {
       try { await openReview(t.rid); } catch (e) { toast(e.message, true); location.hash = '#/'; return; }
     }
-    S.view = t.view;
+    S.view = t.view; S.pdfAid = t.aid || null;
   } else {
     S.rid = null; S.rb = null; S.view = t.view;
     if (t.view === 'home') { try { S.reviews = (await api('/api/reviews')).reviews; } catch (e) { toast(e.message, true); } }
@@ -294,12 +312,14 @@ async function openReview(rid) {
   S.rb = await api('/api/reviews/' + rid);
   S.va = { canAdmin: S.rb.me.canAdmin, role: roleLabelOf(S.rb.me) };
   S.rid = rid; S.targetId = S.user.id; S.limit = PAGE; S.cur = null; S.curIdx = 0;
+  S.stage = curStage();
   S.f = { ...FILTERS(), queue: S.rb.me.tiebreaker };
   S.log = { rows: [], total: 0, f: { user: '', action: '', q: '' } };
   await loadArticles();
 }
 async function reloadReview() {
   S.rb = await api(R());
+  if (!S.stage || S.stage > curStage()) S.stage = curStage();
   if (!viewing()) S.va = { canAdmin: S.rb.me.canAdmin, role: roleLabelOf(S.rb.me) };
   if (!S.rb.screeners.includes(S.targetId)) S.targetId = self();
   await loadArticles();
@@ -321,8 +341,11 @@ async function setViewAs(id) {
   render();
 }
 async function loadArticles() {
-  const r = await api(R('/articles') + (acting() ? '?as=' + S.targetId : ''));
-  S.articles = r.articles; S.rb.review.published = r.published;
+  const q = new URLSearchParams({ stage: String(S.stage || curStage()) });
+  if (acting()) q.set('as', String(S.targetId));
+  const r = await api(R('/articles?') + q);
+  S.articles = r.articles; S.stage = r.stage; S.pub = r.published; S.closed = r.closed;
+  if (!r.closed) S.rb.review.published = r.published;
 }
 
 function tabs() {
@@ -333,7 +356,7 @@ function tabs() {
   }
   const b = '#/r/' + S.rid + '/';
   const t = [[b + 'triagem', 'Triagem', 'triagem']];
-  if (S.rb.seesAll) t.push([b + 'resumo', 'Resumo', 'resumo']);
+  if (seesAll()) t.push([b + 'resumo', 'Resumo', 'resumo']);
   if (me().canAdmin && !viewing()) t.push([b + 'log', 'Log', 'log'], [b + 'artigos', 'Artigos', 'artigos'], [b + 'config', 'Configuração', 'config']);
   return t;
 }
@@ -352,7 +375,7 @@ function viewAsPicker() {
 
 function render() {
   if (S.rb) {
-    if (S.view === 'resumo' && !S.rb.seesAll) S.view = 'triagem';
+    if (S.view === 'resumo' && !seesAll()) S.view = 'triagem';
     if (['log', 'artigos', 'config'].includes(S.view) && (!me().canAdmin || viewing())) S.view = 'triagem';
   }
   if (S.view === 'usuarios' && !S.user.master) S.view = 'home';
@@ -372,22 +395,25 @@ function render() {
       viewAsPicker())));
   const parts = [header];
   if (inRev) parts.push(banner());
+  if (inRev && curStage() > 1 && ['triagem', 'resumo'].includes(S.view)) parts.push(stageBar());
   const main = el('main', { class: 'wrap', id: 'main' });
   parts.push(main);
   $('#app').replaceChildren(...parts);
-  const views = { home: viewHome, nova: viewNew, usuarios: viewUsers, triagem: viewTriage, resumo: viewResumo, log: viewLog, artigos: viewArticles, config: viewConfig };
+  const views = { home: viewHome, nova: viewNew, usuarios: viewUsers, triagem: viewTriage, resumo: viewResumo, log: viewLog, artigos: viewArticles, config: viewConfig, leitor: viewPdf };
+  if (S.view !== 'leitor') closePdf();
   views[S.view](main);
 }
 function banner() {
   let msg, cls = 'banner';
-  const pub = S.rb.review.published;
+  const pub = S.pub;
   if (viewing()) {
     return el('div', { class: 'banner va' }, el('div', { class: 'wrap' }, el('span', null,
       el('b', null, t('Vendo como {nome} ({papel}).', { nome: userName(S.viewAs), papel: t(roleLabel()).toLowerCase() })),
       me().canAdmin || S.rb.seesAll ? ' É exatamente o que essa pessoa vê. Só visualização, nada pode ser alterado.' : ' É exatamente o que essa pessoa vê: só as próprias decisões e comentários. Só visualização, nada pode ser alterado.'),
       el('button', { class: 'btn sm', type: 'button', onclick: () => setViewAs(null) }, 'Voltar à minha visão')));
   }
-  if (acting()) { msg = [el('b', null, t('Atuando em nome de {nome}.', { nome: userName(S.targetId) })), ' As alterações ficam no log com o seu nome e o dele.']; cls += ' act'; }
+  if (closed()) msg = [el('b', null, t('{etapa} encerrada:', { etapa: stageLabel(S.stage) })), ' as decisões e os comentários desta etapa estão travados e visíveis para todos.'];
+  else if (acting()) { msg = [el('b', null, t('Atuando em nome de {nome}.', { nome: userName(S.targetId) })), ' As alterações ficam no log com o seu nome e o dele.']; cls += ' act'; }
   else if (me().role === 'viewer') { msg = [el('b', null, 'Modo de visualização:'), ' você acompanha as decisões e os comentários de todos os revisores, sem alterar nada.']; cls += ' view'; }
   else if (me().canAdmin && !me().canScreen) msg = [el('b', null, 'Você administra esta revisão sem fazer triagem.'), ' Vê tudo; para decidir em nome de alguém, use "Atuar em nome de".'];
   else if (pub) msg = [el('b', null, 'Resultados publicados:'), ' todos veem as decisões e comentários dos demais, e as decisões estão travadas.'];
@@ -395,7 +421,55 @@ function banner() {
   else msg = [el('b', null, 'Resultados ainda não publicados:'), ' você vê apenas as suas próprias decisões e comentários.'];
   return el('div', { class: cls }, el('div', { class: 'wrap' }, msg));
 }
-async function logout() { try { await api('/api/logout', { method: 'POST', body: {} }); } catch { /* */ } S.user = null; S.rb = null; S.rid = null; renderLogin(); }
+// Escolha da etapa vista (aparece quando a revisão já passou da etapa 1).
+function stageBar() {
+  const opts = (S.rb.stages || []).map(st => [st.num, el('span', null, stageLabel(st.num), el('small', null, ' ' + st.articles))]);
+  return el('div', { class: 'stagebar' }, el('div', { class: 'wrap' }, el('span', { class: 'lbl' }, 'Etapa'),
+    seg(opts, () => S.stage, async (v) => { if (v === S.stage) return; S.stage = v; S.limit = PAGE; S.cur = null; S.curIdx = 0; S.f = { ...FILTERS(), queue: me().tiebreaker };
+      try { await loadArticles(); } catch (e) { toast(e.message, true); } render(); })));
+}
+// Põe ou tira um artigo da etapa seguinte (só admin). Igual à regra automática → volta a "automático".
+async function togglePick(a) {
+  const nx = S.stage + 1, want = !a.next.in;
+  if (!want && curStage() >= nx && !(await confirmDlg(t('Tirar da {etapa}', { etapa: stageLabel(nx) }), 'As decisões e os comentários que o artigo já tiver na etapa seguinte ficam guardados e voltam se ele for incluído de novo.', 'Tirar'))) return;
+  const pick = want === a.next.auto ? null : want;
+  try {
+    const r = await api(R('/stages/' + nx + '/picks/' + a.id), { method: 'PUT', body: { pick } });
+    a.next = { ...a.next, pick: r.pick, in: r.in };
+    if (S.rb.next && S.rb.next.num === nx) S.rb.next.articles = r.count;
+    const st = (S.rb.stages || []).find(x => x.num === nx); if (st) st.articles = r.count;
+    refreshCard(a); updNextNote();
+    toast(r.in ? t('Vai para a {etapa}.', { etapa: stageLabel(nx) }) : t('Fica fora da {etapa}.', { etapa: stageLabel(nx) }));
+  } catch (e) { toast(e.message, true); }
+}
+function nextRow(a) {
+  if (!a.next || !(showOthers() || closed())) return null;
+  const nx = S.stage + 1, admin = me().canAdmin && !viewing(), pending = !a.next.in && a.next.pick === null && MAYBE.has(a.status);
+  return el('div', { class: 'nextrow' + (a.next.in ? ' in' : pending ? ' pend' : '') },
+    el('span', null, a.next.in ? t('Vai para a {etapa}', { etapa: stageLabel(nx) }) : pending ? t('Em dúvida: decida em colegiado se vai para a {etapa}', { etapa: stageLabel(nx) }) : t('Não vai para a {etapa}', { etapa: stageLabel(nx) }),
+      a.next.pick !== null ? el('small', null, ' ' + t('(escolha manual)')) : null),
+    admin ? el('button', { class: 'btn sm', type: 'button', onclick: () => togglePick(a) }, a.next.in ? 'Tirar da próxima etapa' : 'Enviar para a próxima etapa') : null);
+}
+// Aviso na triagem (admin, etapa atual): quantos passam e como iniciar a etapa seguinte.
+function updNextNote() {
+  const box = S._nextNote; if (!box || !box.isConnected) return;
+  const nx = S.rb.next;
+  if (!nx || closed() || viewing() || !me().canAdmin) { put(box, null); return; }
+  const lead = el('b', null, t('{etapa}:', { etapa: stageLabel(nx.num) }));
+  const n = plural(nx.articles, 'artigo vai passar', 'artigos vão passar');
+  const maybe = S.articles.filter(a => a.next && MAYBE.has(a.status) && a.next.pick === null).length;
+  put(box, el('p', { class: 'note next' }, el('span', null, lead, ' ', n, ' ', t('(os incluídos, mais os que você enviar um a um no próprio artigo).'),
+    maybe ? [' ', el('button', { class: 'link', type: 'button', onclick: () => { S.f.next = 'maybe'; render(); } }, t('{n} em dúvida aguardam decisão', { n: maybe }))] : null),
+    S.pub ? el('button', { class: 'btn pri sm', type: 'button', disabled: !nx.articles, onclick: () => startStage(nx) }, t('Iniciar {etapa}', { etapa: stageLabel(nx.num) }))
+      : el('span', { class: 'meta' }, ' ' + t('Para iniciar, publique os resultados desta etapa em Configuração.'))));
+}
+async function startStage(nx) {
+  if (!(await confirmDlg(t('Iniciar {etapa}', { etapa: stageLabel(nx.num) }),
+    t('{n} artigos passam para a {etapa}. A etapa atual fica encerrada: as decisões dela ficam travadas e visíveis para todos, e artigos novos não podem mais ser importados. A nova etapa começa sem publicação: cada revisor vê só as próprias decisões. Confirmar?', { n: nx.articles, etapa: stageLabel(nx.num) }), 'Iniciar'))) return;
+  try { await api(R('/stages'), { method: 'POST', body: {} }); S.stage = nx.num; await reloadReview(); toast(t('{etapa} iniciada.', { etapa: stageLabel(nx.num) })); go('#/r/' + S.rid + '/triagem'); }
+  catch (e) { toast(e.message, true); }
+}
+async function logout() { try { await api('/api/logout', { method: 'POST', body: {} }); } catch { /* */ } clearSessNotes(); S.user = null; S.rb = null; S.rid = null; renderLogin(); }
 // Trocar a própria senha. Erro: o diálogo continua aberto, com a mensagem, para corrigir.
 // Sucesso: avisa e, no OK, volta ao login (o servidor encerra as sessões; entra-se com a senha nova).
 // forced: primeiro acesso com senha gerada — não dá para fechar; a única saída além de salvar é "Sair".
@@ -457,7 +531,7 @@ function viewHome(main) {
     const pct = r.screens && r.articles ? r.done / r.articles * 100 : null;
     const canDelete = r.role === 'admin' || S.user.master;
     return el('div', { class: 'rcard' },
-      el('div', { class: 'rtop' }, el('span', { class: 'badge ' + (r.role || 'master') }, role), r.published ? el('span', { class: 'badge pub' }, 'Publicada') : null,
+      el('div', { class: 'rtop' }, el('span', { class: 'badge ' + (r.role || 'master') }, role), r.stage > 1 ? el('span', { class: 'badge stage' }, stageLabel(r.stage)) : null, r.published ? el('span', { class: 'badge pub' }, 'Publicada') : null,
         canDelete ? el('button', { class: 'btn quiet sm rdel', type: 'button', 'aria-label': t('Excluir a revisão {nome}', { nome: r.name }), onclick: () => deleteReview(r) }, 'Excluir|apagar') : null),
       el('h3', null, el('a', { class: 'rlink', href: '#/r/' + r.id + '/triagem' }, r.name)),
       r.description ? el('p', { class: 'desc' }, r.description) : null,
@@ -607,7 +681,14 @@ function matches(a) {
   if (ed && ['I', 'E', 'M'].includes(f.mine) && (!m || m.dec !== f.mine)) return false;
   if (f.code && !(ed ? m && m.codes.includes(f.code) : Object.values(a.others || {}).some(o => o.codes.includes(f.code)))) return false;
   if (f.queue && !a.queue) return false;
+  // Texto não obtido: só aparece quando pedido (filtro de PDF ou de situação).
+  if (a.unavailable && f.pdf !== 'na' && f.status !== 'nao_obtido') return false;
+  if (f.pdf === 'na' && !a.unavailable) return false;
+  if (f.pdf === 'with' && !a.pdf) return false;
+  if (f.pdf === 'without' && a.pdf) return false;
   if (showOthers() && f.status && a.status !== f.status) return false;
+  if (f.next === 'maybe' && !(a.next && MAYBE.has(a.status) && a.next.pick === null)) return false;
+  if ((f.next === 'in' || f.next === 'out') && a.next && (f.next === 'in') !== a.next.in) return false;
   if (f.q) {
     const hay = (a.title + ' ' + a.art + ' ' + a.journal + ' ' + a.doi + ' ' + a.authors + ' ' + a.abstract + ' ' + a.comments.map(c => c.text).join(' ')).toLowerCase();
     if (!f.q.toLowerCase().split(/\s+/).every(t => hay.includes(t))) return false;
@@ -665,7 +746,7 @@ function viewTriage(main) {
       as.addEventListener('change', async () => { S.targetId = Number(as.value); try { await loadArticles(); render(); } catch (e) { toast(e.message, true); } });
       filters.append(el('div', { class: 'f' }, el('label', null, 'Atuar em nome de'), as));
     }
-    if (!S.rb.review.published && ed) {
+    if (!S.pub && ed) {
       const rv = el('input', { type: 'checkbox', id: 'rv' }); rv.checked = f.reveal;
       rv.addEventListener('change', () => { f.reveal = rv.checked; render(); });
       filters.append(el('label', { class: 'chk', for: 'rv' }, rv, 'Mostrar decisões dos outros'));
@@ -676,16 +757,28 @@ function viewTriage(main) {
     st.value = f.status; st.addEventListener('change', () => { f.status = st.value; redraw(); });
     filters.append(el('div', { class: 'f' }, el('label', null, 'Situação final'), st));
   }
+  if (S.articles.some(a => a.next) && (showOthers() || closed())) {
+    const nx = el('select', { 'aria-label': 'Próxima etapa' }, el('option', { value: '' }, 'Todos'), el('option', { value: 'in' }, 'Vão para a próxima etapa'), el('option', { value: 'maybe' }, t('Em dúvida, a decidir ({n})', { n: S.articles.filter(a => a.next && MAYBE.has(a.status) && a.next.pick === null).length })), el('option', { value: 'out' }, 'Não vão'));
+    nx.value = f.next; nx.addEventListener('change', () => { f.next = nx.value; redraw(); });
+    filters.append(el('div', { class: 'f' }, el('label', null, t('Próxima etapa ({n})', { n: S.articles.filter(a => a.next && a.next.in).length })), nx));
+  }
+  if (S.stage >= 2 || S.articles.some(a => a.pdf)) {
+    const nNa = S.articles.filter(a => a.unavailable).length;
+    const ps = el('select', { 'aria-label': 'PDF' }, el('option', { value: '' }, 'Todos'), el('option', { value: 'with' }, 'Com PDF'), el('option', { value: 'without' }, 'Sem PDF'),
+      nNa ? el('option', { value: 'na' }, t('Texto não obtido ({n})', { n: nNa })) : null);
+    ps.value = f.pdf; ps.addEventListener('change', () => { f.pdf = ps.value; redraw(); });
+    filters.append(el('div', { class: 'f' }, el('label', null, 'PDF'), ps));
+  }
   filters.append(el('button', { class: 'link', type: 'button', onclick: () => { S.f = { ...FILTERS(), queue: me().tiebreaker }; render(); } }, 'Limpar filtros'));
-  S._absNote = el('div');
+  S._absNote = el('div'); S._nextNote = el('div'); S._pdfNote = el('div');
   // No computador os filtros ficam abertos no trilho; no celular começam recolhidos para o artigo aparecer logo.
-  const active = f.q || f.mine !== 'all' || f.code || f.status;
+  const active = f.q || f.mine !== 'all' || f.code || f.status || f.next || f.pdf;
   const fbox = el('details', { class: 'fbox', open: matchMedia('(min-width: 981px)').matches || null },
     el('summary', null, 'Busca e filtros', active ? el('span', { class: 'on' }, 'ativos') : null), el('div', { class: 'toolbar' }, filters));
   main.append(el('div', { class: 'triage' },
-    el('aside', { class: 'rail', 'aria-label': 'Andamento e filtros' }, prog, fbox),
-    el('div', { class: 'flow' }, S._absNote, legend(), count, list)));
-  updAbsNote();
+    el('aside', { class: 'rail', 'aria-label': 'Andamento e filtros' }, prog, S._pdfCount = el('div', { class: 'pdfcount' }), fbox),
+    el('div', { class: 'flow' }, S._nextNote, S._pdfNote, S._absNote, legend(), count, list)));
+  updAbsNote(); updNextNote(); updPdfNote();
   S._prog = prog;
   updateProgress(prog);
   renderList(list, count);
@@ -707,14 +800,15 @@ function updAbsNote() {
 
 function updateProgress(p = S._prog) {
   if (!p || !p.isConnected) return;
-  const n = S.articles.length, ed = editable();
-  const done = ed ? S.articles.filter(a => a.mine).length
-    : S.articles.filter(a => a.status && !['pendente', 'aguardando_revisor', 'aguardando_desempate'].includes(a.status)).length;
+  const arts = screened(), n = arts.length, ed = editable();
+  const done = ed ? arts.filter(a => a.mine).length
+    : arts.filter(a => a.status && !['pendente', 'aguardando_revisor', 'aguardando_desempate'].includes(a.status)).length;
   const who = !ed ? 'Com situação final' : acting() || viewing() ? t('{nome} decidiu', { nome: userName(S.targetId) }) : 'Você decidiu';
   let c;
-  if (ed) { c = { I: 0, M: 0, E: 0, U: 0 }; S.articles.forEach(a => { c[a.mine ? a.mine.dec : 'U']++; }); c.done = done; }
-  else c = finalCounts(S.articles);
+  if (ed) { c = { I: 0, M: 0, E: 0, U: 0 }; arts.forEach(a => { c[a.mine ? a.mine.dec : 'U']++; }); c.done = done; }
+  else c = finalCounts(arts);
   p.update(who, c, n, !!p._drawn); p._drawn = true;
+  updPdfCount();
 }
 
 function renderList(list, count) {
@@ -823,25 +917,26 @@ function fillCard(card, a) {
     [a.journal, a.year].filter(Boolean).map(x => el('span', null, x)),
     url ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir artigo') : null,
     sch ? el('a', { class: 'g', href: sch, target: '_blank', rel: 'noopener noreferrer' }, 'Buscar título') : null);
-  const tail = [...a.comments.map(c => commentEl(a, c))];
-  if (me().canComment && !viewing() && (editable() || !acting())) tail.push(commentBox(a));
+  const tail = [nextRow(a), ...a.comments.map(c => commentEl(a, c))];
+  const inPdf = S.view === 'leitor', absEl = inPdf ? (a.unavailable ? unavEl(a) : null) : [abstractEl(a), a.unavailable ? unavEl(a) : pdfRow(a)];
+  if (me().canComment && !viewing() && !closed() && (editable() || !acting())) tail.push(commentBox(a));
   if (!editable()) {
     card.className = 'card ' + (STATUS_DEC[a.status] || '') + (S.mode === 'leitura' ? ' reading' : '');
     const ob = othersBox(a, null);
-    put(card, head, meta, abstractEl(a), ob.childElementCount ? ob : null,
+    put(card, head, meta, absEl, ob.childElementCount ? ob : null,
       a.status ? el('div', { class: 'final' }, 'Situação: ', el('b', null, STATUS[a.status] || a.status)) : null, tail);
     return;
   }
   card.className = 'card ' + (a.mine ? a.mine.dec : '') + (S.mode === 'leitura' ? ' reading' : '');
-  const m = a.mine, locked = S.rb.review.published && !viewing(), ro = viewing() || locked;
+  const m = a.mine, locked = (S.pub || closed() || !!a.unavailable) && !viewing(), ro = viewing() || locked;
   const decbar = el('div', { class: 'decbar' + (ro ? ' ro' : ''), role: 'group', 'aria-label': 'Decisão' },
     ['I', 'E', 'M'].map(d => el('button', { type: 'button', class: d, disabled: ro, 'aria-pressed': String(!!m && m.dec === d), 'aria-keyshortcuts': S.mode === 'leitura' && !ro ? KEY[d] : null, onclick: () => chooseDec(a, d) }, DEC[d],
       S.mode === 'leitura' && !ro ? el('kbd', { 'aria-hidden': 'true' }, KEY[d]) : null)),
     ro ? null : el('button', { type: 'button', class: 'U', title: 'Remove a decisão (volta a indefinido)', onclick: () => chooseDec(a, null) }, 'Limpar'));
   const chips = (kind, label) => el('div', { class: 'codes' + (ro ? ' ro' : '') }, el('span', { class: 'grp' }, label),
     S.rb.criteria.filter(c => c.kind === kind && (!ro || (m && m.codes.includes(c.id)))).map(c => el('button', { type: 'button', class: 'chip ' + kind, disabled: ro, title: c.id + ' · ' + (c.full || c.short), 'aria-pressed': String(!!m && m.codes.includes(c.id)), onclick: () => toggleCode(a, c.id) }, c.id + ' ' + c.short)));
-  const parts = [head, meta, abstractEl(a), decbar];
-  if (locked) parts.push(el('div', { class: 'meta lock' }, me().canAdmin ? 'Decisões travadas: os resultados foram publicados. Para alterar, desfaça a publicação em Configuração.' : 'Decisões travadas: os resultados foram publicados.'));
+  const parts = [head, meta, absEl, decbar];
+  if (locked && !a.unavailable) parts.push(el('div', { class: 'meta lock' }, closed() ? 'Decisões travadas: esta etapa foi encerrada.' : me().canAdmin ? 'Decisões travadas: os resultados foram publicados. Para alterar, desfaça a publicação em Configuração.' : 'Decisões travadas: os resultados foram publicados.'));
   if (ro) { if (m) ['I', 'E'].filter(k => m.codes.some(c => c[0] === k)).forEach(k => parts.push(chips(k, k === 'I' ? 'Inclusão' : 'Exclusão'))); }
   else if (!m) parts.push(el('div', { class: 'meta' }, 'Escolha uma decisão para marcar os motivos.'));
   else if (m.dec === 'M') parts.push(chips('I', 'Inclusão'), chips('E', 'Exclusão'));
@@ -861,7 +956,7 @@ function commentBox(a) {
     const text = ta.value.trim(); if (!text) return;
     btn.disabled = true;
     try {
-      const r = await api(`/api/articles/${a.id}/comments`, { method: 'POST', body: { text, as: acting() ? S.targetId : undefined } });
+      const r = await api(`/api/articles/${a.id}/comments`, { method: 'POST', body: { text, stage: S.stage, as: acting() ? S.targetId : undefined } });
       a.comments.push(r.comment); a._draft = ''; refreshCard(a); toast('Comentário salvo.');
     } catch (e) { toast(e.message, true); btn.disabled = false; }
   };
@@ -871,7 +966,7 @@ function commentBox(a) {
 }
 
 function commentEl(a, c) {
-  const mine = !viewing() && me().role !== 'viewer' && (c.user_id === S.user.id || me().canAdmin);
+  const mine = !viewing() && !closed() && me().role !== 'viewer' && (c.user_id === S.user.id || me().canAdmin);
   const txt = el('div', { class: 'txt' }, c.text);
   const box = el('div', { class: 'cm' }, el('div', { class: 'who' }, el('b', null, c.user), el('time', null, fmt(c.created_at)), c.edited_at ? el('span', null, 'editado') : null,
     mine ? el('span', { class: 'act' },
@@ -913,7 +1008,7 @@ function saveDecision(a, dec, codes) {
   refreshCard(a); updateProgress();
   a._q = (a._q || Promise.resolve()).then(async () => {
     try {
-      const body = { dec: a.mine ? a.mine.dec : null, codes: a.mine ? a.mine.codes : [], as: acting() ? S.targetId : undefined };
+      const body = { dec: a.mine ? a.mine.dec : null, codes: a.mine ? a.mine.codes : [], stage: S.stage, as: acting() ? S.targetId : undefined };
       const r = await api(`/api/articles/${a.id}/decision`, { method: 'PUT', body });
       if (r.changed) toast('Salvo e registrado no log.');
     } catch (e) { a.mine = prev; refreshCard(a); updateProgress(); toast(e.message, true); }
@@ -924,16 +1019,17 @@ function saveDecision(a, dec, codes) {
 function viewResumo(main) {
   const users = screenerList();
   const dec = (a) => { const m = { ...(a.others || {}) }; Object.keys(m).forEach(k => { m[k] = m[k].dec; }); if (a.mine && editable()) m[S.targetId] = a.mine.dec; return m; };
-  const n = S.articles.length;
+  const arts = screened(), n = arts.length;
   const cnt = {}; S.articles.forEach(a => { cnt[a.status] = (cnt[a.status] || 0) + 1; });
   const sum = (...k) => k.reduce((s, x) => s + (cnt[x] || 0), 0);
   const kp = [[n, 'artigos'], [sum('incluido_consenso', 'incluido_desempate'), 'incluídos'], [sum('excluido_consenso', 'excluido_desempate'), 'excluídos'],
     [sum('talvez_desempate', 'duvida_consenso'), 'em dúvida'], [sum('aguardando_desempate', 'aguardando_revisor', 'pendente'), 'pendentes']];
+  if (cnt.nao_obtido) kp.push([cnt.nao_obtido, 'textos não obtidos']);
   const ov = decanterEl('Situação final dos artigos');
-  ov.update('Com situação final', finalCounts(S.articles), n, false);
+  ov.update('Com situação final', finalCounts(arts), n, false);
   const bars = el('div');
   users.forEach(u => {
-    const c = { I: 0, E: 0, M: 0 }; S.articles.forEach(a => { const d = dec(a)[u.id]; if (d) c[d]++; });
+    const c = { I: 0, E: 0, M: 0 }; arts.forEach(a => { const d = dec(a)[u.id]; if (d) c[d]++; });
     const U = n - c.I - c.E - c.M;
     const stack = el('div', { class: 'stack' });
     [['I', c.I, 'Incluiu'], ['E', c.E, 'Excluiu'], ['M', c.M, 'Talvez'], ['U', U, 'Sem decisão']].forEach(([k, v, nm]) => {
@@ -958,8 +1054,17 @@ function describe(r) {
     case 'decisao': {
       const parts = [lab(d.de) + ' → ' + lab(d.para)];
       if (JSON.stringify(d.codigos_de) !== JSON.stringify(d.codigos_para)) parts.push(t('códigos: {a} → {b}', { a: cs(d.codigos_de), b: cs(d.codigos_para) }));
-      return parts.join('; ');
+      return (d.etapa > 1 ? t('Etapa {n}', { n: d.etapa }) + ': ' : '') + parts.join('; ');
     }
+    case 'etapa_iniciada': return t('{etapa}, com {n} artigos', { etapa: stageLabel(d.etapa), n: d.artigos });
+    case 'etapa_desfeita': return stageLabel(d.etapa);
+    case 'pdf_anexado': return d.arquivo + ' (' + fmtSize(d.tamanho) + ', ' + t(PDF_SOURCE[d.origem] || d.origem) + ')' + (d.substituiu ? t('; substituiu {f}', { f: d.substituiu }) : '');
+    case 'pdf_removido': return d.arquivo;
+    case 'texto_nao_obtido': case 'texto_nao_obtido_desfeito': return stageLabel(d.etapa) + ': ' + d.motivo;
+    case 'pdfs_buscados': return t('{a} de {b} encontrados', { a: d.encontrados, b: d.procurados }) + (d.fontes && Object.keys(d.fontes).length ? ' (' + Object.entries(d.fontes).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '') + (d.interrompida ? t('; interrompida') : '');
+    case 'anotacao_criada': case 'anotacao_removida': return t('p. {n}', { n: d.pagina }) + (d.criterio ? ' · ' + d.criterio : '') + (d.trecho ? ' · “' + d.trecho.slice(0, 160) + (d.trecho.length > 160 ? '…' : '') + '”' : '') + (d.nota ? ' · ' + d.nota : '');
+    case 'anotacao_editada': return (d.nota_de !== d.nota_para ? (d.nota_de || '∅') + ' → ' + (d.nota_para || '∅') : '') + (d.criterio_de !== d.criterio_para ? (d.nota_de !== d.nota_para ? '; ' : '') + (d.criterio_de || '∅') + ' → ' + (d.criterio_para || '∅') : '');
+    case 'etapa_escolha': return (d.entra ? t('Vai para a {etapa}', { etapa: stageLabel(d.etapa) }) : t('Não vai para a {etapa}', { etapa: stageLabel(d.etapa) })) + (d.para === null ? ' ' + t('(volta ao automático)') : ' ' + t('(escolha manual)'));
     case 'importacao':
       if (d.campo === 'carga') return t('Carga inicial: {n} artigos ({origem})', { n: d.artigos, origem: t(d.origem) });
       if (d.campo === 'resumos') return t('Resumos importados: {n} artigos ({origem})', { n: d.artigos, origem: t(d.origem) });
@@ -1089,6 +1194,7 @@ function viewArticles(main) {
   const dupBox = el('div');
   const histBox = el('div');
   const absBox = el('div', { class: 'panel' });
+  const pdfBox = el('div', { class: 'panel' });
   const input = el('input', { type: 'file', id: 'bibf', multiple: true, accept: '.bib,.bibtex,text/x-bibtex,text/plain', class: 'file' });
   const pick = el('label', { class: 'drop', for: 'bibf' }, input,
     el('b', null, 'Escolher arquivos .bib'), el('span', null, 'Um ou vários de uma vez (Scopus, Web of Science, PubMed via Zotero, IEEE…)'));
@@ -1107,7 +1213,7 @@ function viewArticles(main) {
     el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Importar referências'),
       el('p', { class: 'meta' }, 'Antes de importar, o sistema compara cada referência com as que já estão na revisão e com as dos outros arquivos enviados, pelo título, pelo início do resumo e pelo DOI. Você decide o que entra.'),
       pick, chosen, el('div', { class: 'row' }, analyze), impBox),
-    absBox,
+    absBox, pdfBox,
     el('div', { class: 'panel' }, el('div', { class: 'sechead' }, el('h2', { class: 'sec' }, 'Duplicados na revisão'),
       el('button', { class: 'btn', type: 'button', onclick: () => loadDups(dupBox) }, 'Procurar duplicados')),
       el('p', { class: 'meta' }, 'Procura artigos repetidos entre os que já estão na triagem. O duplicado sai da triagem, mas continua guardado e pode ser restaurado.'),
@@ -1116,6 +1222,7 @@ function viewArticles(main) {
   loadDups(dupBox, true);
   loadHistory(histBox);
   drawAbstracts(absBox);
+  drawPdfs(pdfBox);
 }
 
 function renderPreview(box, files, p) {
@@ -1259,7 +1366,7 @@ async function viewConfig(main) {
   const pub = el('div', { class: 'panel' });
   const drawPub = () => {
     const on = S.rb.review.published;
-    pub.replaceChildren(el('h2', { class: 'sec' }, 'Publicação dos resultados'),
+    pub.replaceChildren(el('h2', { class: 'sec' }, curStage() > 1 ? t('Publicação dos resultados da {etapa}', { etapa: stageLabel(curStage()) }) : 'Publicação dos resultados'),
       el('p', null, 'Situação: ', el('span', { class: 'stat ' + (on ? 'on' : 'off') }, on ? 'Publicado' : 'Não publicado')),
       el('p', { class: 'meta' }, on ? 'Todos os revisores veem decisões, códigos, comentários e a situação final de cada artigo. As decisões estão travadas: ninguém altera, nem o administrador, até desfazer a publicação.' : 'Cada revisor vê somente as próprias decisões e comentários. Administradores e visualizadores veem tudo.'),
       el('button', { class: 'btn ' + (on ? '' : 'pri'), type: 'button', onclick: async () => {
@@ -1280,11 +1387,28 @@ async function viewConfig(main) {
       try { const r = await api(R('/criteria'), { method: 'PUT', body: { criteria: ce.get() } }); S.rb.criteria = r.criteria; toast('Critérios salvos.'); render(); }
       catch (e) { toast(e.message, true); }
     } }, 'Salvar critérios')));
+  const csvBtns = curStage() > 1
+    ? (S.rb.stages || []).map(st => el('a', { class: 'btn', href: R('/export/decisoes.csv?stage=' + st.num), download: '' }, t('Baixar decisões da {etapa} (CSV)', { etapa: stageLabel(st.num) })))
+    : [el('a', { class: 'btn', href: R('/export/decisoes.csv'), download: '' }, 'Baixar decisões (CSV)')];
+  csvBtns.push(el('a', { class: 'btn', href: R('/export/anotacoes.csv?stage=' + curStage()), download: '' }, t('Baixar anotações dos PDFs da {etapa} (CSV)', { etapa: stageLabel(curStage()) })),
+    el('a', { class: 'btn', href: R('/export/anotacoes.md?stage=' + curStage()), download: '' }, 'Anotações para o texto (.md)'),
+    el('a', { class: 'btn', href: R('/export/referencias.bib?stage=' + curStage()), download: '' }, 'Referências dos artigos anotados (.bib)'));
   const exp = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Exportação'),
-    el('div', { class: 'row' }, el('a', { class: 'btn', href: R('/export/decisoes.csv'), download: '' }, 'Baixar decisões (CSV)'), el('a', { class: 'btn', href: R('/export/log.csv'), download: '' }, 'Baixar log da revisão (CSV)')),
+    el('div', { class: 'row' }, csvBtns, el('a', { class: 'btn', href: R('/export/log.csv'), download: '' }, 'Baixar log da revisão (CSV)')),
     el('p', { class: 'meta' }, 'Uma linha por artigo, com a decisão e os códigos de cada revisor e a situação final.'));
+  const stg = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Etapas'),
+    el('ul', { class: 'stagelist' }, (S.rb.stages || []).map(st => el('li', null, el('b', null, stageLabel(st.num)), el('span', null, plural(st.articles, 'artigo', 'artigos')),
+      el('span', { class: 'stat ' + (st.num < curStage() ? 'on' : st.published ? 'on' : 'off') }, st.num < curStage() ? 'Encerrada' : st.published ? 'Em andamento, publicada' : 'Em andamento')))),
+    S.rb.next ? [el('p', null, t('{etapa}: {n}.', { etapa: stageLabel(S.rb.next.num), n: plural(S.rb.next.articles, 'artigo vai passar', 'artigos vão passar') }),
+      ' ', t('Passam sozinhos só os incluídos. Os em dúvida (talvez) entram um a um, depois de decididos em colegiado: use o botão no próprio artigo, na Triagem (filtro "Próxima etapa").')),
+      rev.published ? el('button', { class: 'btn pri', type: 'button', disabled: !S.rb.next.articles, onclick: () => startStage(S.rb.next) }, t('Iniciar {etapa}', { etapa: stageLabel(S.rb.next.num) }))
+        : el('p', { class: 'meta' }, 'Para iniciar a próxima etapa, publique antes os resultados desta (abaixo).')] : null,
+    curStage() > 1 ? el('button', { class: 'btn quiet', type: 'button', onclick: async () => {
+      if (!(await confirmDlg(t('Desfazer o início da {etapa}', { etapa: stageLabel(curStage()) }), 'A revisão volta para a etapa anterior, que continua publicada. Só funciona enquanto a etapa atual não tiver decisões nem comentários.', 'Desfazer'))) return;
+      try { await api(R('/stages/' + curStage()), { method: 'DELETE' }); S.stage = curStage() - 1; await reloadReview(); toast('Início da etapa desfeito.'); render(); } catch (e) { toast(e.message, true); }
+    } }, t('Desfazer o início da {etapa}', { etapa: stageLabel(curStage()) })) : null);
   const keys = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Chaves de API para buscar resumos'), el('p', { class: 'meta' }, 'Carregando…'));
-  main.append(about, people, crit, keys, pub, exp);
+  main.append(about, people, crit, keys, pub, stg, exp);
   drawPeople(people);
   drawKeys(keys);
 }
@@ -1460,6 +1584,551 @@ async function viewUsers(main) {
 }
 
 /* ---------- início ---------- */
+/* ---------- PDFs do texto completo: anexar, ler e anotar ---------- */
+const PDFJS = '/vendor/pdfjs-4.10.38/';
+const PDF_MAX = 25 * 1024 * 1024;
+const PDF_SOURCE = { envio: 'enviado manualmente', OpenAlex: 'OpenAlex', Unpaywall: 'Unpaywall', 'Europe PMC': 'Europe PMC' };
+const fmtSize = (n) => n >= 1048576 ? (n / 1048576).toLocaleString(LANG, { maximumFractionDigits: 1 }) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+// Anexar, buscar e remover PDF: só o administrador. Ler: todos. Anotar: quem pode comentar, na etapa atual.
+const canPdf = () => !viewing() && !!me().canAdmin;
+const canNote = () => !!me().canComment && !viewing() && !closed() && (editable() || !acting());
+const canDropPdf = (a) => !!a.pdf && canPdf();
+const pdfHash = (a) => '#/r/' + S.rid + '/pdf/' + a.id;
+const fileB64 = (f) => new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result).replace(/^data:[^,]*,/, '')); r.onerror = () => fail(r.error); r.readAsDataURL(f); });
+
+async function uploadPdf(a, file) {
+  if (!file) return false;
+  if (file.size > PDF_MAX) { toast('PDF maior que 25 MB.', true); return false; }
+  if (a.pdf && a.notes && !(await confirmDlg('Substituir PDF', t('Este artigo tem {n} anotações no PDF atual. Elas continuam, mas as marcações podem não coincidir com o novo arquivo. Substituir?', { n: a.notes }), 'Substituir'))) return false;
+  try {
+    const r = await api('/api/articles/' + a.id + '/pdf', { method: 'PUT', body: { name: file.name, data: await fileB64(file) } });
+    a.pdf = r.pdf; toast('PDF anexado.'); return true;
+  } catch (e) { toast(e.message, true); return false; }
+}
+function afterPdfChange(a) { if (S.view === 'leitor') render(); else refreshCard(a); }
+// Botão que abre o seletor de arquivo (o <input> fica escondido dentro do rótulo).
+function pdfPicker(a, label = 'Enviar PDF', cls = 'btn sm') {
+  const inp = el('input', { type: 'file', accept: 'application/pdf,.pdf', class: 'file' });
+  inp.addEventListener('change', async () => { const f = inp.files[0]; inp.value = ''; if (await uploadPdf(a, f)) afterPdfChange(a); });
+  return el('label', { class: cls }, inp, label);
+}
+async function fetchOnePdf(a, btn) {
+  btn.disabled = true; btn.textContent = t('Buscando… (fila de 1 consulta por segundo)');
+  try {
+    const r = await api('/api/articles/' + a.id + '/pdf/fetch', { method: 'POST', body: {} });
+    if (r.found) { a.pdf = r.pdf; toast(t('PDF encontrado ({fonte}).', { fonte: t(PDF_SOURCE[r.pdf.source] || r.pdf.source) })); }
+    else { a._pdfTried = true; toast('Nenhuma base de acesso aberto tem um PDF deste artigo que possa ser baixado. Envie o arquivo.', false, 5000); }
+  } catch (e) { toast(e.message, true); }
+  afterPdfChange(a);
+}
+async function removePdf(a) {
+  const msg = a.notes ? t('O arquivo sai da revisão. As {n} anotações continuam guardadas e voltam a aparecer se o PDF for enviado de novo.', { n: a.notes }) : 'O arquivo sai da revisão. A remoção fica registrada no log.';
+  if (!(await confirmDlg('Remover PDF', msg, 'Remover'))) return;
+  try { await api('/api/articles/' + a.id + '/pdf', { method: 'DELETE' }); a.pdf = null; toast('PDF removido.'); afterPdfChange(a); }
+  catch (e) { toast(e.message, true); }
+}
+// Linha do PDF no cartão do artigo (sempre a partir da etapa 2; antes, só se já houver PDF).
+function pdfRow(a) {
+  if (!a.pdf && S.stage < 2) return null;
+  if (a.pdf) return el('div', { class: 'pdfrow has' },
+    el('a', { class: 'btn sm', href: pdfHash(a) }, canNote() ? 'Abrir PDF e anotar' : 'Abrir PDF'),
+    el('span', { class: 'meta' }, t('PDF de {t}', { t: fmtSize(a.pdf.size) }), a.notes ? ' · ' + plural(a.notes, 'anotação', 'anotações') : null));
+  return el('div', { class: 'pdfrow' }, pdfMissing(a));
+}
+function pdfMissing(a) {
+  if (!canPdf() || closed()) return el('span', { class: 'meta' }, 'Sem PDF ainda. O administrador anexa os PDFs.');
+  let fetchEl = null;
+  if (!a.doi) fetchEl = el('span', { class: 'meta' }, 'Sem DOI: envie o arquivo.');
+  else if (a._pdfTried) fetchEl = el('span', { class: 'meta' }, 'Não encontrado em acesso aberto.');
+  else { const b = el('button', { class: 'btn sm', type: 'button' }, 'Buscar em acesso aberto'); b.addEventListener('click', () => fetchOnePdf(a, b)); fetchEl = b; }
+  return [el('span', { class: 'meta' }, 'Sem PDF.'), fetchEl, pdfPicker(a),
+    S.stage >= 2 ? el('button', { class: 'btn sm quiet', type: 'button', title: 'Tira o artigo da triagem desta etapa, com o motivo', onclick: () => markUnavailable(a) }, 'Não obtido…') : null];
+}
+
+/* ----- texto completo não obtido (PRISMA: "reports not retrieved") ----- */
+const NA_REASONS = ['Sem acesso aberto nem institucional', 'Só o resumo foi publicado', 'Autores contatados, sem resposta'];
+function unavEl(a) {
+  const admin = canPdf() && !closed() && S.stage === curStage();
+  return el('div', { class: 'unav' }, el('span', null, el('b', null, 'Texto completo não obtido:'), ' ', a.unavailable.reason, el('small', null, 'Fora da triagem desta etapa.')),
+    admin ? el('button', { class: 'btn sm', type: 'button', onclick: () => restoreUnavailable(a) }, 'Voltar à triagem') : null);
+}
+async function markUnavailable(a) {
+  const pick = el('select', { 'aria-label': 'Motivo' }, NA_REASONS.map(r => el('option', { value: r }, r)), el('option', { value: '' }, 'Outro motivo'));
+  const more = el('textarea', { maxlength: '400', placeholder: 'Detalhes (opcional; obrigatório em "Outro motivo")', 'aria-label': 'Detalhes' });
+  const ok = await dialog(t('Texto completo não obtido: {art}', { art: a.art }), [
+    el('p', null, 'O artigo sai da triagem desta etapa e não segue adiante. No PRISMA, entra como "relatório não obtido". As decisões já feitas ficam guardadas, e dá para desfazer se o PDF aparecer depois.'),
+    field('Motivo', pick), more], [{ label: 'Cancelar', value: false }, { label: 'Tirar da triagem', value: true, cls: 'pri' }]);
+  if (!ok) return;
+  const reason = [t(pick.value), more.value.trim()].filter(Boolean).join(': ');
+  if (!reason) { toast('Descreva o motivo.', true); return; }
+  try {
+    const r = await api(R('/stages/' + S.stage + '/unavailable/' + a.id), { method: 'PUT', body: { reason } });
+    a.unavailable = r.unavailable; if (a.status !== undefined) a.status = 'nao_obtido';
+    refreshCard(a); updateProgress(); updPdfNote(); toast('Artigo fora da triagem: texto completo não obtido.');
+  } catch (e) { toast(e.message, true); }
+}
+async function restoreUnavailable(a) {
+  if (!(await confirmDlg('Voltar à triagem', 'O artigo volta para a triagem desta etapa, com as decisões que já tinha.', 'Voltar'))) return;
+  try { await api(R('/stages/' + S.stage + '/unavailable/' + a.id), { method: 'DELETE' }); await loadArticles(); render(); toast('Artigo de volta à triagem.'); }
+  catch (e) { toast(e.message, true); }
+}
+// Contador no trilho (todos, a partir da etapa 2): quantos artigos da etapa já têm PDF.
+function updPdfCount() {
+  const box = S._pdfCount; if (!box || !box.isConnected) return;
+  if (S.stage < 2 && !S.articles.some(a => a.pdf)) { put(box, null); return; }
+  const arts = screened(), have = arts.filter(a => a.pdf).length, na = S.articles.length - arts.length;
+  put(box, el('div', { class: 'prog' }, el('div', { class: 'prog-txt' }, el('span', null, 'PDFs'), el('b', null, have, el('small', null, t(' de {n}', { n: arts.length })))),
+    trace(arts.length ? have / arts.length * 100 : 0, 'Artigos com PDF')),
+    na ? el('button', { class: 'link sm', type: 'button', onclick: () => { S.f.pdf = 'na'; render(); } }, plural(na, 'texto não obtido', 'textos não obtidos')) : null);
+}
+
+// Aviso na triagem (admin, etapa atual): artigos sem PDF e um botão que busca todos em acesso aberto.
+// Enquanto a busca roda (em segundo plano, no servidor), mostra o andamento e atualiza os cartões que ganham PDF.
+// Pode ser dispensado: depois da primeira busca em lote da etapa, de vez (neste navegador); antes dela, só até
+// o próximo login. Uma busca em andamento sempre aparece.
+let pdfNotePoll;
+const pdfNoteKey = () => 'pdfnote-off-' + S.rid + '-' + S.stage;
+const sess = { get: (k) => { try { return sessionStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* */ } } };
+function clearSessNotes() { try { Object.keys(sessionStorage).filter(k => k.startsWith('pdfnote-off-')).forEach(k => sessionStorage.removeItem(k)); } catch { /* */ } }
+async function updPdfNote(d) {
+  const box = S._pdfNote; if (!box || !box.isConnected) return;
+  clearTimeout(pdfNotePoll);
+  if (!canPdf() || closed() || (S.stage < 2 && !S.articles.some(a => a.pdf))) { put(box, null); return; }
+  if (d === undefined) { try { d = await api(R('/pdfs')); } catch { d = {}; } if (!box.isConnected) return; }
+  const job = d.job || null;
+  const running = !!(job && job.running);
+  if (box._running && !running && job) { await patchPdfs(); toast(plural(job.found, 'PDF encontrado', 'PDFs encontrados') + '.'); }
+  box._running = running;
+  const missing = screened().filter(a => !a.pdf), withDoi = missing.filter(a => a.doi).length;
+  if (running) {
+    put(box, el('p', { class: 'note next' }, el('span', { class: 'running' }, t('Buscando PDFs em acesso aberto: {a} de {b} verificados, {c}.', { a: job.done, b: job.total, c: plural(job.found, 'encontrado', 'encontrados') }), ' ',
+      t('Termina até {h}.', { h: hhmm(new Date(Date.now() + job.eta * 1000)) })),
+      el('button', { class: 'btn sm', type: 'button', onclick: async () => { try { await api(R('/pdfs/fetch'), { method: 'DELETE' }); updPdfNote(); } catch (e) { toast(e.message, true); } } }, 'Interromper')));
+    pdfNotePoll = setTimeout(async () => {
+      if (!box.isConnected) return;
+      let n; try { n = await api(R('/pdfs')); } catch { return; }
+      if (n.job && n.job.found !== box._found) { box._found = n.job.found; await patchPdfs(); }
+      updPdfNote(n);
+    }, 3000);
+    return;
+  }
+  const searched = !!d.searched || !!(job && job.finished_at);
+  if (!missing.length || store.get(pdfNoteKey()) === '1' || (!searched && sess.get(pdfNoteKey()) === '1')) { put(box, null); return; }
+  const dismiss = el('button', { class: 'x', type: 'button', 'aria-label': searched ? 'Dispensar aviso' : 'Ocultar até o próximo acesso', title: searched ? 'Dispensar aviso' : 'Ocultar até o próximo acesso',
+    onclick: () => { (searched ? store : sess).set(pdfNoteKey(), '1'); put(box, null); } }, '×');
+  const eta = withDoi * 5;
+  const go = el('button', { class: 'btn pri sm', type: 'button', disabled: !withDoi }, t('Buscar todos em acesso aberto'));
+  go.addEventListener('click', async () => {
+    if (!(await confirmDlg('Buscar PDFs em acesso aberto', t('Procura pelo DOI o PDF de {n} artigos sem arquivo, no OpenAlex, no Unpaywall e no Europe PMC ({tempo}, em segundo plano). Só entram PDFs de acesso aberto; os demais precisam ser enviados.', { n: withDoi, tempo: dur(eta) }), 'Buscar'))) return;
+    try { box._found = 0; await api(R('/pdfs/fetch'), { method: 'POST', body: {} }); updPdfNote(); } catch (e) { toast(e.message, true); }
+  });
+  const tot = screened().length;
+  put(box, el('p', { class: 'note next' }, el('span', null, el('b', null, t('{a} de {b} PDFs nesta etapa', { a: tot - missing.length, b: tot })), '. ', plural(missing.length, 'artigo sem PDF', 'artigos sem PDF'),
+    withDoi === missing.length ? t(', todos com DOI.') : t(', {n} com DOI (os sem DOI precisam ser enviados).', { n: withDoi }),
+    job && job.finished_at ? ' ' + t('Última busca: {a} de {b} encontrados.', { a: job.found, b: job.total }) : ''), el('span', { class: 'acts' }, go, dismiss)));
+}
+// Traz do servidor quais artigos ganharam (ou perderam) PDF e atualiza só esses cartões.
+async function patchPdfs() {
+  const q = new URLSearchParams({ stage: String(S.stage) });
+  if (acting()) q.set('as', String(S.targetId));
+  let r; try { r = await api(R('/articles?') + q); } catch { return; }
+  const by = new Map(r.articles.map(a => [a.id, a]));
+  for (const a of S.articles) { const f = by.get(a.id); if (f && !!f.pdf !== !!a.pdf) { a.pdf = f.pdf; refreshCard(a); } }
+}
+
+/* ----- leitor (PDF.js) ----- */
+const RD = { gen: 0, doc: null, pdfjs: null, a: null, pages: [], io: null, zoom: 'fit', scale: 1, notes: [], pending: null, sel: null, flash: null };
+let pdfjsP = null;
+function loadPdfjs() {
+  if (!pdfjsP) {
+    if (!document.querySelector('link[data-pdfjs]')) document.head.append(el('link', { rel: 'stylesheet', href: PDFJS + 'textlayer.css', 'data-pdfjs': '1' }));
+    pdfjsP = import(PDFJS + 'pdf.min.mjs').then(m => { m.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs'; return m; }).catch(e => { pdfjsP = null; throw e; });
+  }
+  return pdfjsP;
+}
+function closePdf() {
+  RD.gen++;
+  if (RD.io) RD.io.disconnect();
+  if (RD.doc) { try { RD.doc.destroy(); } catch { /* */ } }
+  Object.assign(RD, { doc: null, a: null, pages: [], io: null, notes: [], pending: null, sel: null, flash: null, pane: null });
+}
+function viewPdf(main) {
+  closePdf();
+  main.classList.add('wide');
+  window.scrollTo(0, 0);
+  const a = S.articles.find(x => x.id === S.pdfAid);
+  const back = el('a', { class: 'btn sm quiet', href: '#/r/' + S.rid + '/triagem' }, 'Voltar à triagem');
+  if (!a) {
+    main.append(el('div', { class: 'empty' }, el('h3', null, 'Artigo não encontrado nesta etapa'),
+      el('p', null, 'Ele pode ter ficado fora desta etapa ou ter sido marcado como duplicado.'), back));
+    return;
+  }
+  RD.a = a;
+  const gen = RD.gen;
+  // Navegação entre os artigos da triagem, na ordem e com os filtros de lá.
+  const rows = readerRows(), i = rows.findIndex(x => x.id === a.id);
+  const prev = i > 0 ? rows[i - 1] : null, next = i >= 0 && i < rows.length - 1 ? rows[i + 1] : null;
+  const navBtn = (x, label) => el('a', { class: 'btn sm', href: x ? pdfHash(x) : null, 'aria-disabled': x ? null : 'true' }, label);
+  const nav = el('div', { class: 'pdfnav' }, back, el('span', { class: 'sp' }),
+    navBtn(prev, 'Anterior'), i >= 0 ? el('span', { class: 'meta' }, t('{a} de {b}', { a: i + 1, b: rows.length })) : null, navBtn(next, 'Próximo'));
+  const card = buildCard(a);
+  RD.notesBox = el('div', { class: 'ntlist' });
+  RD.formBox = el('div');
+  const side = el('aside', { class: 'pdfside', 'aria-label': 'Artigo e anotações' }, card,
+    el('section', { class: 'notesec' }, el('h2', { class: 'sec' }, 'Anotações'), RD.formBox, RD.notesBox,
+      viewing() ? null : el('div', { class: 'ntexp' }, el('span', { class: 'meta' }, 'Para o texto final (todos os artigos anotados):'),
+        el('a', { class: 'btn sm quiet', href: R('/export/anotacoes.md?stage=' + S.stage), download: '' }, 'Anotações (.md)'),
+        el('a', { class: 'btn sm quiet', href: R('/export/referencias.bib?stage=' + S.stage), download: '' }, 'Referências (.bib)'))));
+  const pane = el('div', { class: 'pdfpane', tabindex: '0', 'aria-label': 'Texto completo em PDF' });
+  RD.pane = pane;
+  RD.pageLbl = el('span', { class: 'pgind', 'aria-live': 'polite' });
+  RD.zoomLbl = el('span', { class: 'zoomind' });
+  RD.notice = el('div');
+  const tools = el('div', { class: 'pdftools' });
+  if (a.pdf) {
+    const zb = (label, title, fn) => el('button', { class: 'btn sm', type: 'button', title, 'aria-label': title, onclick: fn }, label);
+    put(tools, RD.pageLbl,
+      el('div', { class: 'grp', role: 'group', 'aria-label': 'Zoom' },
+        zb('−', 'Diminuir', () => setZoom(RD.scale / 1.2)), RD.zoomLbl, zb('+', 'Aumentar', () => setZoom(RD.scale * 1.2)),
+        el('button', { class: 'btn sm', type: 'button', onclick: () => setZoom('fit') }, 'Largura da página')),
+      el('span', { class: 'sp' }),
+      canNote() ? el('button', { class: 'btn sm', type: 'button', onclick: () => openNoteForm({ page: curPage(), quote: '', rects: [] }) }, 'Nota nesta página') : null,
+      viewing() ? null : el('a', { class: 'btn sm quiet', href: '/api/articles/' + a.id + '/pdf?download=1' }, 'Baixar'),
+      canPdf() ? pdfPicker(a, 'Substituir', 'btn sm quiet') : null,
+      canDropPdf(a) ? el('button', { class: 'btn sm quiet', type: 'button', onclick: () => removePdf(a) }, 'Remover PDF') : null);
+  }
+  main.append(el('div', { class: 'pdfview' }, el('div', { class: 'pdfmain' }, nav, tools, RD.notice, pane), side));
+  loadNotes(a, gen);
+  if (!a.pdf) {
+    put(pane, el('div', { class: 'empty' }, el('h3', null, 'Este artigo ainda não tem PDF'),
+      el('p', null, canPdf() && !closed() ? 'Busque o texto completo em acesso aberto pelo DOI ou envie o arquivo.' : 'Quando o administrador anexar o PDF, ele aparece aqui.'),
+      canPdf() && !closed() ? el('div', { class: 'row center' }, pdfMissing(a)) : null));
+    return;
+  }
+  put(pane, el('p', { class: 'meta pdfload' }, 'Carregando o PDF…'));
+  RD.float = el('button', { class: 'btn sm pri selbtn', type: 'button', hidden: true, onclick: () => { if (RD.sel) openNoteForm(RD.sel); } }, 'Anotar trecho');
+  pane.addEventListener('pointerup', () => setTimeout(checkSel, 0));
+  pane.addEventListener('keyup', (e) => { if (e.shiftKey) checkSel(); });
+  pane.addEventListener('scroll', () => { if (!RD.ticking) { RD.ticking = true; requestAnimationFrame(() => { RD.ticking = false; updPage(); }); } }, { passive: true });
+  openDoc(a, gen).catch(e => { if (gen === RD.gen) put(pane, el('p', { class: 'err pdfload' }, t('Não foi possível abrir o PDF: {e}', { e: e.message }))); });
+}
+async function openDoc(a, gen) {
+  const pdfjs = await loadPdfjs();
+  const path = '/api/articles/' + a.id + '/pdf';
+  const r = await fetch(path, { credentials: 'same-origin', headers: { 'X-Requested-With': 'review-funnel', ...vaHeader(path) } });
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error ? t(j.error) : t('Erro {s}', { s: r.status })); }
+  const data = new Uint8Array(await r.arrayBuffer());
+  if (gen !== RD.gen) return;
+  const doc = await pdfjs.getDocument({ data, isEvalSupported: false, enableXfa: false, cMapUrl: PDFJS + 'cmaps/', cMapPacked: true, standardFontDataUrl: PDFJS + 'standard_fonts/' }).promise;
+  if (gen !== RD.gen) { doc.destroy(); return; }
+  RD.doc = doc; RD.pdfjs = pdfjs;
+  const pages = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const page = await doc.getPage(n);
+    if (gen !== RD.gen) return;
+    const vp = page.getViewport({ scale: 1 });
+    pages.push({ num: n, page, w: vp.width, h: vp.height, el: el('div', { class: 'pg', 'data-page': n }), done: false, busy: false, want: false });
+  }
+  RD.pages = pages;
+  put(RD.pane, el('div', { class: 'pages' }, pages.map(p => p.el)), RD.float);
+  layoutPages();
+}
+function setZoom(z) {
+  if (!RD.doc) return;
+  RD.zoom = z === 'fit' ? 'fit' : Math.max(0.4, Math.min(4, z));
+  const p = curPage(), pg = RD.pages[p - 1], rel = pg ? (RD.pane.scrollTop - pg.el.offsetTop) / pg.el.offsetHeight : 0;
+  layoutPages();
+  if (pg) RD.pane.scrollTop = pg.el.offsetTop + rel * pg.el.offsetHeight;
+}
+function layoutPages() {
+  if (!RD.pages.length || !RD.pane) return;
+  const maxW = Math.max(...RD.pages.map(p => p.w));
+  RD.scale = RD.zoom === 'fit' ? Math.max(0.4, Math.min(3, (RD.pane.clientWidth - 28) / maxW)) : RD.zoom;
+  RD.zoomLbl.textContent = Math.round(RD.scale * 100) + '%';
+  if (RD.io) RD.io.disconnect();
+  for (const p of RD.pages) {
+    if (p.task) { try { p.task.cancel(); } catch { /* */ } p.task = null; }
+    p.done = false; p.hl = null; p.el.replaceChildren();
+    p.el.style.width = Math.floor(p.w * RD.scale) + 'px'; p.el.style.height = Math.floor(p.h * RD.scale) + 'px';
+    p.el.style.setProperty('--scale-factor', String(RD.scale));
+  }
+  RD.io = new IntersectionObserver((ents) => {
+    for (const e of ents) { const p = RD.pages[Number(e.target.dataset.page) - 1]; if (!p) continue; p.want = e.isIntersecting; if (e.isIntersecting) renderPage(p); }
+  }, { root: RD.pane, rootMargin: '700px 0px' });
+  RD.pages.forEach(p => RD.io.observe(p.el));
+  updPage();
+}
+async function renderPage(p) {
+  if (p.done || p.busy || !RD.doc) return;
+  p.busy = true;
+  const gen = RD.gen, scale = RD.scale;
+  try {
+    const vp = p.page.getViewport({ scale });
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cv = document.createElement('canvas');
+    cv.width = Math.floor(vp.width * dpr); cv.height = Math.floor(vp.height * dpr);
+    cv.style.width = Math.floor(vp.width) + 'px'; cv.style.height = Math.floor(vp.height) + 'px';
+    p.task = p.page.render({ canvasContext: cv.getContext('2d'), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined });
+    await p.task.promise; p.task = null;
+    if (gen !== RD.gen || scale !== RD.scale) return;
+    const tl = el('div', { class: 'textLayer' }), hl = el('div', { class: 'hl', 'aria-hidden': 'true' });
+    p.el.replaceChildren(cv, tl, hl); p.hl = hl;
+    await new RD.pdfjs.TextLayer({ textContentSource: p.page.streamTextContent(), container: tl, viewport: vp }).render();
+    if (gen !== RD.gen || scale !== RD.scale) return;
+    p.hasText = !!tl.textContent.trim(); p.done = true;
+    drawHl(p);
+    if (p.num <= 2) scanNotice();
+  } catch (e) { if (!e || e.name !== 'RenderingCancelledException') console.warn(e); }
+  finally { p.busy = false; if (p.want && !p.done && gen === RD.gen) renderPage(p); }
+}
+// PDF digitalizado (só imagem): não dá para selecionar texto; resta a nota por página.
+function scanNotice() {
+  const first = RD.pages.slice(0, 2);
+  if (!first.every(p => p.done) || first.some(p => p.hasText)) return;
+  put(RD.notice, el('p', { class: 'note' }, 'Este PDF parece ser uma imagem digitalizada: o texto não pode ser selecionado.', canNote() ? ' Para anotar, use "Nota nesta página".' : null));
+}
+function curPage() {
+  if (!RD.pages.length || !RD.pane) return 1;
+  const y = RD.pane.scrollTop + RD.pane.clientHeight * 0.3;
+  const p = RD.pages.find(x => x.el.offsetTop + x.el.offsetHeight > y);
+  return p ? p.num : RD.pages.length;
+}
+function updPage() { if (RD.pageLbl && RD.pages.length) RD.pageLbl.textContent = t('Página {a} de {b}', { a: curPage(), b: RD.pages.length }); }
+
+// Marcações: retângulos normalizados (0..1) em relação à página; cor pelo tipo do critério.
+function drawHl(p) {
+  if (!p || !p.hl) return;
+  const box = (r, cls) => { const d = el('div', { class: 'mk ' + cls }); Object.assign(d.style, { left: r[0] * 100 + '%', top: r[1] * 100 + '%', width: r[2] * 100 + '%', height: r[3] * 100 + '%' }); return d; };
+  put(p.hl, RD.notes.filter(n => n.page === p.num).flatMap(n => n.rects.map(r => box(r, (n.code ? n.code[0] : 'N') + (RD.flash === n.id ? ' flash' : '')))),
+    RD.pending && RD.pending.page === p.num ? RD.pending.rects.map(r => box(r, 'pend')) : null);
+}
+const redrawHl = () => RD.pages.forEach(drawHl);
+function mergeRects(rs) {
+  rs.sort((x, y) => x[1] - y[1] || x[0] - y[0]);
+  const out = [];
+  for (const r of rs) {
+    const o = out.find(q => Math.abs(q[1] - r[1]) < Math.min(q[3], r[3]) * 0.5 && Math.abs(q[1] + q[3] - r[1] - r[3]) < Math.min(q[3], r[3]) * 0.6 && r[0] <= q[0] + q[2] + 0.015 && r[0] + r[2] >= q[0] - 0.015);
+    if (!o) { out.push([...r]); continue; }
+    const x0 = Math.min(o[0], r[0]), y0 = Math.min(o[1], r[1]), x1 = Math.max(o[0] + o[2], r[0] + r[2]), y1 = Math.max(o[1] + o[3], r[1] + r[3]);
+    o[0] = x0; o[1] = y0; o[2] = x1 - x0; o[3] = y1 - y0;
+  }
+  return out.map(r => r.map(v => Math.round(v * 10000) / 10000));
+}
+// Seleção de texto no PDF → botão "Anotar trecho" perto do fim da seleção (fica na página onde ela começa).
+function checkSel() {
+  const sel = getSelection(), hide = () => { RD.sel = null; if (RD.float) RD.float.hidden = true; };
+  if (!RD.float || !canNote() || !sel || sel.isCollapsed || !sel.rangeCount) return hide();
+  const range = sel.getRangeAt(0);
+  const start = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+  const pg = start && start.closest && start.closest('.pg');
+  if (!pg || !RD.pane.contains(pg)) return hide();
+  const box = pg.getBoundingClientRect();
+  const raw = [...range.getClientRects()].filter(r => r.width > 1 && r.height > 1 && r.height < box.height * 0.08 && r.bottom > box.top && r.top < box.bottom && r.right > box.left && r.left < box.right);
+  const rects = mergeRects(raw.map(r => {
+    const x0 = Math.max(r.left, box.left), y0 = Math.max(r.top, box.top), x1 = Math.min(r.right, box.right), y1 = Math.min(r.bottom, box.bottom);
+    return [(x0 - box.left) / box.width, (y0 - box.top) / box.height, (x1 - x0) / box.width, (y1 - y0) / box.height];
+  }));
+  const quote = sel.toString().replace(/\s+/g, ' ').trim();
+  if (!quote || !rects.length) return hide();
+  RD.sel = { page: Number(pg.dataset.page), quote: quote.slice(0, 3000), rects: rects.slice(0, 400) };
+  const last = raw[raw.length - 1] || box, pr = RD.pane.getBoundingClientRect();
+  RD.float.hidden = false;
+  const left = Math.min(last.right - pr.left + RD.pane.scrollLeft, RD.pane.scrollWidth - RD.float.offsetWidth - 8);
+  Object.assign(RD.float.style, { left: Math.max(8, left - RD.float.offsetWidth) + 'px', top: last.bottom - pr.top + RD.pane.scrollTop + 8 + 'px' });
+}
+document.addEventListener('selectionchange', () => { if (RD.float && !RD.float.hidden && getSelection().isCollapsed) { RD.float.hidden = true; RD.sel = null; } });
+window.addEventListener('resize', () => { clearTimeout(RD.rz); RD.rz = setTimeout(() => { if (S.view === 'leitor' && RD.doc && RD.zoom === 'fit') setZoom('fit'); }, 200); });
+
+/* ----- anotações ----- */
+async function loadNotes(a, gen) {
+  const q = new URLSearchParams({ stage: String(S.stage) });
+  if (acting()) q.set('as', String(S.targetId));
+  put(RD.notesBox, el('p', { class: 'meta' }, 'Carregando…'));
+  try {
+    const r = await api('/api/articles/' + a.id + '/annotations?' + q);
+    if (gen !== RD.gen) return;
+    RD.notes = r.annotations; RD.key = r.citekey; a.notes = r.annotations.length;
+    renderNotes(); redrawHl();
+  } catch (e) { if (gen === RD.gen) put(RD.notesBox, el('p', { class: 'err' }, e.message)); }
+}
+function renderNotes() {
+  const box = RD.notesBox; if (!box) return;
+  const y = (n) => (n.rects[0] || [0, 0])[1];
+  const list = [...RD.notes].sort((x, z) => x.page - z.page || y(x) - y(z) || x.id - z.id);
+  if (!list.length) {
+    put(box, el('p', { class: 'meta' }, !RD.a.pdf ? 'Nenhuma anotação.' : canNote() ? 'Selecione um trecho no PDF para anotar, ou use "Nota nesta página".' : 'Nenhuma anotação nesta etapa.'));
+    return;
+  }
+  put(box, list.map(noteEl));
+}
+function noteEl(n) {
+  const crit = n.code ? S.rb.criteria.find(c => c.id === n.code) : null;
+  const own = !viewing() && !closed() && me().role !== 'viewer' && (n.user_id === S.user.id || me().canAdmin);
+  const jump = () => jumpTo(n);
+  return el('div', { class: 'nt ' + (n.code ? n.code[0] : 'N') },
+    el('div', { class: 'nh' },
+      el('button', { class: 'pgn', type: 'button', title: t('Ir para a página {n}', { n: n.page }), onclick: jump }, t('p. {n}', { n: n.page })),
+      crit ? el('span', { class: 'ncrit ' + crit.kind, title: crit.full || crit.short }, crit.id + ' ' + crit.short) : el('span', { class: 'ncrit' }, 'Comentário'),
+      el('span', { class: 'who' }, el('b', null, n.user), ' ', el('time', null, fmt(n.created_at)), n.edited_at ? ' · ' + t('editado') : '')),
+    n.quote ? el('blockquote', { onclick: jump }, n.quote) : null,
+    n.note ? el('div', { class: 'txt' }, n.note) : null,
+    RD.key ? el('div', { class: 'cite' }, el('code', null, citeOf(n)), el('button', { type: 'button', title: 'Copia o trecho com a citação no formato Pandoc', onclick: () => copyCite(n) }, 'Copiar citação')) : null,
+    own ? el('div', { class: 'act' }, el('button', { type: 'button', onclick: () => openNoteForm(n, n) }, 'Editar'), el('button', { type: 'button', onclick: () => delNote(n) }, 'Remover')) : null);
+}
+// Citação no formato Pandoc (vira "(Silva et al., 2024, p. 3)" no Word/LaTeX com o .bib exportado).
+const citeOf = (n) => '[@' + RD.key + ', p. ' + n.page + ']';
+async function copyCite(n) {
+  const txt = (n.quote ? '"' + n.quote + '" ' : '') + citeOf(n);
+  try { await navigator.clipboard.writeText(txt); toast('Citação copiada.'); }
+  catch { toast('Não foi possível copiar. Selecione o texto da citação e copie.', true); }
+}
+function jumpTo(n) {
+  const p = RD.pages[n.page - 1]; if (!p || !RD.pane) return;
+  const y = n.rects.length ? n.rects[0][1] * p.el.offsetHeight : 0;
+  RD.pane.scrollTo({ top: Math.max(0, p.el.offsetTop + y - 90), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  RD.flash = n.id; drawHl(p);
+  clearTimeout(RD.flashT); RD.flashT = setTimeout(() => { RD.flash = null; drawHl(p); }, 1800);
+}
+function closeNoteForm() { RD.pending = null; put(RD.formBox, null); redrawHl(); }
+// Nova anotação (init = {page, quote, rects}) ou edição (ex = a anotação: muda só a nota e o critério).
+function openNoteForm(init, ex) {
+  if (!ex) { RD.pending = { page: init.page, rects: init.rects }; redrawHl(); getSelection().removeAllRanges(); if (RD.float) RD.float.hidden = true; }
+  const ta = el('textarea', { maxlength: '4000', placeholder: init.quote ? 'Comentário (opcional)…' : 'Comentário…', 'aria-label': 'Comentário' });
+  ta.value = ex ? ex.note : '';
+  // Tipo: comentário livre (para o texto final) ou motivo de inclusão/exclusão (com critério).
+  let kind = ex && ex.code ? 'motivo' : 'comentario';
+  const code = el('select', { 'aria-label': 'Critério' }, el('option', { value: '' }, 'Escolha o critério…'), S.rb.criteria.map(c => el('option', { value: c.id, title: c.full }, c.id + ' · ' + c.short)));
+  code.value = ex ? ex.code : '';
+  const critBox = el('label', { class: 'fl' }, el('span', null, 'Critério'), code);
+  const kindSeg = el('div');
+  const drawKind = () => { put(kindSeg, seg([['comentario', 'Comentário'], ['motivo', 'Motivo de inclusão/exclusão']], () => kind, v => { kind = v; drawKind(); })); critBox.hidden = kind !== 'motivo'; };
+  drawKind();
+  const save = el('button', { class: 'btn pri sm', type: 'button' }, ex ? 'Salvar' : 'Salvar anotação');
+  const go = async () => {
+    if (kind === 'motivo' && !code.value) { toast('Escolha o critério do motivo.', true); code.focus(); return; }
+    if (kind === 'comentario') code.value = '';
+    save.disabled = true;
+    try {
+      if (ex) {
+        const r = await api('/api/annotations/' + ex.id, { method: 'PUT', body: { note: ta.value, code: code.value } });
+        RD.notes = RD.notes.map(n => n.id === ex.id ? r.annotation : n); toast('Anotação atualizada.');
+      } else {
+        const r = await api('/api/articles/' + RD.a.id + '/annotations', { method: 'POST', body: { page: init.page, quote: init.quote, rects: init.rects, note: ta.value, code: code.value, stage: S.stage, as: acting() ? S.targetId : undefined } });
+        RD.notes.push(r.annotation); RD.a.notes = RD.notes.length; toast('Anotação salva.');
+      }
+      closeNoteForm(); renderNotes(); refreshCard(RD.a);
+    } catch (e) { toast(e.message, true); save.disabled = false; }
+  };
+  save.addEventListener('click', go);
+  ta.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') go(); if (e.key === 'Escape') closeNoteForm(); });
+  put(RD.formBox, el('div', { class: 'nform' },
+    el('div', { class: 'nh' }, el('b', null, ex ? 'Editar anotação' : 'Nova anotação'), el('span', { class: 'meta' }, t('página {n}', { n: init.page }))),
+    init.quote ? el('blockquote', null, init.quote) : el('p', { class: 'meta' }, 'Nota sobre a página, sem trecho marcado.'),
+    kindSeg, critBox, ta,
+    el('div', { class: 'row' }, save, el('button', { class: 'btn sm', type: 'button', onclick: closeNoteForm }, 'Cancelar'))));
+  RD.formBox.scrollIntoView({ block: 'nearest' });
+  ta.focus();
+}
+async function delNote(n) {
+  if (!(await confirmDlg('Remover anotação', 'A anotação será apagada, mas o conteúdo fica guardado no log.', 'Remover'))) return;
+  try {
+    await api('/api/annotations/' + n.id, { method: 'DELETE' });
+    RD.notes = RD.notes.filter(x => x.id !== n.id); RD.a.notes = RD.notes.length;
+    renderNotes(); redrawHl(); refreshCard(RD.a); toast('Anotação removida.');
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ----- página Artigos: PDFs da etapa atual em lote ----- */
+let pdfPoll;
+async function drawPdfs(box) {
+  clearTimeout(pdfPoll);
+  let d;
+  try { d = await api(R('/pdfs')); } catch (e) { put(box, el('p', { class: 'err' }, e.message)); return; }
+  const j = d.job, running = !!(j && j.running);
+  const fetchBtn = el('button', { class: 'btn', type: 'button', disabled: !d.withDoi || running }, d.withDoi ? t('Buscar {n} em acesso aberto', { n: d.withDoi }) : t('Buscar em acesso aberto'));
+  fetchBtn.addEventListener('click', async () => {
+    if (!(await confirmDlg('Buscar PDFs em acesso aberto', t('Procura pelo DOI o PDF de {n} artigos sem arquivo, no OpenAlex, no Unpaywall e no Europe PMC ({tempo}, em segundo plano). Só entram PDFs de acesso aberto; os demais precisam ser enviados.', { n: d.withDoi, tempo: dur(d.eta) }), 'Buscar'))) return;
+    try { await api(R('/pdfs/fetch'), { method: 'POST', body: {} }); drawPdfs(box); } catch (e) { toast(e.message, true); }
+  });
+  let runLine = null;
+  if (running) {
+    const end = new Date(Date.now() + j.eta * 1000);
+    runLine = el('p', { class: 'running' }, t('Buscando PDFs: {a} de {b} artigos verificados', { a: j.done, b: j.total }) + (j.current ? t(' (agora {art})', { art: j.current }) : '') + '. ',
+      el('b', null, plural(j.found, 'PDF encontrado', 'PDFs encontrados')), '. ', t('Termina até {h}.', { h: hhmm(end) }), ' ',
+      el('button', { class: 'link', type: 'button', onclick: async () => { try { await api(R('/pdfs/fetch'), { method: 'DELETE' }); drawPdfs(box); } catch (e) { toast(e.message, true); } } }, 'Interromper'));
+  }
+  const bulk = el('div');
+  const many = el('input', { type: 'file', accept: 'application/pdf,.pdf', multiple: true, class: 'file' });
+  many.addEventListener('change', () => { const files = [...many.files]; many.value = ''; if (files.length) bulkPdfPreview(bulk, files, () => drawPdfs(box)); });
+  put(box, el('h2', { class: 'sec' }, t('PDFs da {etapa}', { etapa: stageLabel(d.stage) })),
+    el('p', { class: 'meta' }, 'Cada artigo pode receber o PDF na própria triagem. Aqui dá para buscar de uma vez os de acesso aberto, pelo DOI, e enviar vários arquivos juntos. O Unpaywall só é consultado se a revisão tiver o e-mail do Crossref nas chaves de API.'),
+    el('div', { class: 'prog' }, el('div', { class: 'prog-txt' }, el('span', null, 'Com PDF'), el('b', null, d.withPdf, el('small', null, t(' de {n}', { n: d.total })))), trace(d.total ? d.withPdf / d.total * 100 : 0, 'Artigos com PDF')),
+    el('p', null, d.missing ? [el('b', null, plural(d.missing, 'artigo sem PDF', 'artigos sem PDF')), ', ' + (d.withDoi === d.missing ? t('todos com DOI.') : t('{n} com DOI.', { n: d.withDoi }))] : 'Todos os artigos desta etapa têm PDF.'),
+    d.unavailable ? el('p', { class: 'meta' }, plural(d.unavailable, 'artigo fora da triagem por texto completo não obtido', 'artigos fora da triagem por texto completo não obtido') + '.') : null,
+    runLine,
+    j && !running ? el('p', { class: 'meta' }, t('Última busca ({d}): {a} de {b} encontrados', { d: fmt(j.finished_at), a: j.found, b: j.total }) +
+      (Object.keys(j.stats).length ? ' (' + Object.entries(j.stats).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '') + (j.cancelled ? t('; interrompida') : '') + '.') : null,
+    el('div', { class: 'row' }, fetchBtn, el('label', { class: 'btn' }, many, 'Enviar vários PDFs')),
+    el('p', { class: 'meta' }, 'Ao enviar vários, cada arquivo é ligado ao artigo pelo código ART (ex.: ART-0012.pdf) ou pelo DOI no nome do arquivo. Confira antes de enviar.'),
+    bulk);
+  if (running) pdfPoll = setTimeout(() => { if (box.isConnected) drawPdfs(box); }, 2500);
+  else if (box._wasRunning) { toast(plural(j.found, 'PDF encontrado', 'PDFs encontrados') + '.'); try { await reloadReview(); } catch { /* */ } }
+  box._wasRunning = running;
+}
+const normKey = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+async function bulkPdfPreview(box, files, done) {
+  let arts;
+  try { arts = (await api(R('/articles?stage=' + curStage()))).articles; } catch (e) { toast(e.message, true); return; }
+  const num = (art) => { const m = /(\d+)\s*$/.exec(art || ''); return m ? Number(m[1]) : null; };
+  const match = (name) => {
+    const base = name.replace(/\.pdf$/i, '');
+    const m = /art[\s_-]*(\d{1,6})/i.exec(base);
+    if (m) { const a = arts.find(x => num(x.art) === Number(m[1])); if (a) return a; }
+    const k = normKey(base);
+    return arts.find(x => x.doi && normKey(x.doi).length >= 8 && k.includes(normKey(x.doi))) || null;
+  };
+  const rows = files.map(f => ({ f, a: match(f.name) }));
+  const sels = rows.map(r => {
+    const s = el('select', { 'aria-label': t('Artigo para {f}', { f: r.f.name }) }, el('option', { value: '' }, 'Não enviar'),
+      arts.map(a => el('option', { value: a.id }, a.art + ' · ' + a.title.slice(0, 80) + (a.pdf ? ' ' + t('(já tem PDF)') : ''))));
+    s.value = r.a && r.f.size <= PDF_MAX ? String(r.a.id) : '';
+    s.disabled = r.f.size > PDF_MAX;
+    return s;
+  });
+  const status = el('p', { class: 'meta', 'aria-live': 'polite' });
+  const send = el('button', { class: 'btn pri', type: 'button' });
+  const upd = () => {
+    const ids = sels.map(s => s.value).filter(Boolean), dupl = ids.length - new Set(ids).size;
+    const repl = ids.filter(id => (arts.find(a => a.id === Number(id)) || {}).pdf).length;
+    send.textContent = ids.length ? t('Enviar {x}', { x: plural(ids.length, 'PDF', 'PDFs') }) : t('Nada para enviar');
+    send.disabled = !ids.length || dupl > 0;
+    put(status, dupl ? el('span', { class: 'err' }, 'Dois arquivos estão ligados ao mesmo artigo. Escolha um.') : repl ? plural(repl, 'arquivo substitui um PDF que já existe.', 'arquivos substituem PDFs que já existem.') : null);
+  };
+  sels.forEach(s => s.addEventListener('change', upd));
+  send.addEventListener('click', async () => {
+    send.disabled = true; sels.forEach(s => { s.disabled = true; });
+    const todo = rows.map((r, i) => ({ ...r, id: Number(sels[i].value) })).filter(r => r.id);
+    let ok = 0; const fail = [];
+    for (const [k, r] of todo.entries()) {
+      put(status, t('Enviando {a} de {b}…', { a: k + 1, b: todo.length }));
+      try { await api('/api/articles/' + r.id + '/pdf', { method: 'PUT', body: { name: r.f.name, data: await fileB64(r.f) } }); ok++; }
+      catch (e) { fail.push(r.f.name + ': ' + e.message); }
+    }
+    toast(plural(ok, 'PDF enviado', 'PDFs enviados') + (fail.length ? t('; {n} com erro', { n: fail.length }) : '.'), !!fail.length, fail.length ? 6000 : 2500);
+    try { await reloadReview(); } catch { /* */ }
+    if (fail.length) put(box, el('div', { class: 'note' }, el('b', null, 'Não enviados:'), el('ul', null, fail.map(x => el('li', null, x)))));
+    else put(box, null);
+    done();
+  });
+  upd();
+  put(box, el('div', { class: 'preview' },
+    el('h3', null, t('{n} arquivos escolhidos', { n: files.length })),
+    el('div', { class: 'ilist' }, rows.map((r, i) => el('div', { class: 'irow pdfmatch' + (sels[i].value ? '' : ' dup') },
+      el('div', null, el('div', { class: 'it' }, r.f.name), el('div', { class: 'meta' }, fmtSize(r.f.size) + (r.f.size > PDF_MAX ? ' · ' + t('maior que 25 MB') : r.a ? '' : ' · ' + t('nenhum artigo reconhecido no nome')))),
+      sels[i]))),
+    status, el('div', { class: 'row' }, send, el('button', { class: 'btn', type: 'button', onclick: () => put(box, null) }, 'Cancelar'))));
+}
+
 window.addEventListener('hashchange', () => { if (S.user) route().catch(e => toast(e.message, true)); });
 (async () => {
   try { await start(); } catch { renderLogin(); }
