@@ -152,6 +152,7 @@ const EN = {
   '{a}, {b} com resumo do .bib': '{a}, {b} with abstract from the .bib', 'artigo importado': 'article imported', 'artigos importados': 'articles imported',
   'resumo completado': 'abstract filled in', 'resumos completados': 'abstracts filled in', '. Buscando {x} pelo DOI ({tempo}).': '. Fetching {x} by DOI ({tempo}).',
   'resumo': 'abstract', 'resumos': 'abstracts',
+  'Completar 1 artigo que já está na revisão': 'Complete 1 article already in the review', 'Completar {n} artigos que já estão na revisão': 'Complete {n} articles already in the review', 'Autores completados.': 'Authors filled in.',
   'referências lidas': 'references read', 'novas': 'new', 'já na revisão': 'already in the review', 'repetidas entre arquivos': 'repeated across files', 'completam resumos': 'fill in abstracts',
   'sem título, ignoradas': 'no title, skipped', 'Possíveis duplicados': 'Possible duplicates', 'Desmarcados: não serão importados. Marque os que forem artigos diferentes.': 'Unchecked: they will not be imported. Check those that are different articles.',
   'Referências novas ({n})': 'New references ({n})', 'Buscando os resumos que faltaram na importação': 'Fetching the abstracts missing from the import', 'Buscando': 'Fetching',

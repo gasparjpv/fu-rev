@@ -941,9 +941,16 @@ function renderPreview(box, files, p) {
   const fetchCb = el('input', { type: 'checkbox', id: 'fetchmiss' }); fetchCb.checked = false;
   const absInfo = el('div', { class: 'absopt' });
   const upd = () => {
-    const n = p.total - skip.size; go.textContent = n ? t('Importar {x}', { x: plural(n, 'referência', 'referências') }) : t('Nada para importar'); go.disabled = !n;
+    const n = p.total - skip.size;
+    // Mesmo sem nada novo, as que já estão na revisão (e ficam de fora) completam resumo e autores que faltam.
+    const k = dups.filter(e => skip.has(e.i) && e.dup.kind === 'existing' && (e.dup.fills || e.dup.fillsAuthors)).length;
+    go.textContent = n ? t('Importar {x}', { x: plural(n, 'referência', 'referências') })
+      : k ? (k === 1 ? t('Completar 1 artigo que já está na revisão') : t('Completar {n} artigos que já estão na revisão', { n: k }))
+      : t('Nada para importar');
+    go.disabled = !n && !k;
     const chosen = p.entries.filter(e => !skip.has(e.i));
     const noAbs = chosen.filter(e => !e.abstract), withDoi = noAbs.filter(e => e.doi).length;
+    if (!chosen.length) { put(absInfo); return; }
     put(absInfo, el('p', null, el('b', null, plural(chosen.length - noAbs.length, 'referência traz', 'referências trazem')), t(' o resumo no próprio .bib') +
         (noAbs.length ? t('; {x} sem', { x: plural(noAbs.length, 'vem', 'vêm') }) + (withDoi < noAbs.length ? t(' ({n} sem DOI, que só um outro .bib completa)', { n: noAbs.length - withDoi }) : '') + '.' : '.')),
       withDoi ? el('label', { class: 'chk', for: 'fetchmiss' }, fetchCb, t('Depois de importar, buscar pelo DOI só {o} ({tempo}, em segundo plano)', { o: withDoi === 1 ? t('o resumo que falta') : t('os {n} resumos que faltam', { n: withDoi }), tempo: dur(absEta(withDoi)) })) : null);
@@ -961,7 +968,8 @@ function renderPreview(box, files, p) {
     go.disabled = true;
     try {
       const r = await api(R('/import'), { method: 'POST', body: { files, skip: [...skip], fetchMissing: fetchCb.checked } });
-      toast(t('{a}, {b} com resumo do .bib', { a: plural(r.added, 'artigo importado', 'artigos importados'), b: r.withAbstract }) + (r.completed ? ', ' + plural(r.completed, 'resumo completado', 'resumos completados') : '') +
+      if (!r.added) toast(r.completed ? plural(r.completed, 'resumo completado', 'resumos completados') + '.' : t('Autores completados.'));
+      else toast(t('{a}, {b} com resumo do .bib', { a: plural(r.added, 'artigo importado', 'artigos importados'), b: r.withAbstract }) + (r.completed ? ', ' + plural(r.completed, 'resumo completado', 'resumos completados') : '') +
         (r.queued ? t('. Buscando {x} pelo DOI ({tempo}).', { x: plural(r.queued, 'resumo', 'resumos'), tempo: dur(r.eta) }) : '.'), false, r.queued ? 6000 : 2500);
       await reloadReview(); render();
     } catch (e) { toast(e.message, true); upd(); }
