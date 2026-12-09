@@ -1,0 +1,17 @@
+services:
+  triagem:
+    build: .
+    container_name: triagem
+    restart: unless-stopped
+    environment:
+      ADMIN_USER: ${ADMIN_USER:-joao}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?defina ADMIN_PASSWORD no arquivo .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+    volumes:
+      - triagem-data:/data
+    ports:
+      - "127.0.0.1:${HOST_PORT:-3000}:3000"
+volumes:
+  triagem-data:

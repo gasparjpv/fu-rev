@@ -1,0 +1,104 @@
+[
+ {
+  "id": "I1",
+  "kind": "I",
+  "short": "Acute stroke pathway",
+  "full": "Emergency care and acute stroke pathway (thrombolysis, thrombectomy, transfer, follow-up imaging); any country or setting; offline or real/simulated clinical workflows."
+ },
+ {
+  "id": "I2",
+  "kind": "I",
+  "short": "Human-adjudicated errors",
+  "full": "Errors identified by qualified human readers against the reference standard, in comparative (AI vs. human, or between AI models) or non-comparative studies."
+ },
+ {
+  "id": "I3",
+  "kind": "I",
+  "short": "NCCT/CTA to free text",
+  "full": "Model receives NCCT and/or CTA images (end-to-end, or hybrid with extracted features, e.g., segmentation, radiomics, automated ASPECTS) and generates free text (report, impression or interpretation)."
+ },
+ {
+  "id": "I4",
+  "kind": "I",
+  "short": "Original primary study",
+  "full": "Original primary studies of any design: prospective or retrospective validation, cross-sectional diagnostic accuracy, comparative, reader or randomised studies. Single- or multicentre."
+ },
+ {
+  "id": "I5",
+  "kind": "I",
+  "short": "Suspected stroke population",
+  "full": "Patients of any age undergoing non-contrast CT and/or CTA for suspected acute stroke, any final diagnosis, at admission or follow-up. Mixed populations if stroke data can be separated."
+ },
+ {
+  "id": "I6",
+  "kind": "I",
+  "short": "Peer-reviewed 2015+ English",
+  "full": "Peer-reviewed journal articles or full conference papers, published from 2015 onward, in English."
+ },
+ {
+  "id": "I7",
+  "kind": "I",
+  "short": "Reference standard",
+  "full": "Reference standard: radiologist-written reports, review by radiologists/neuroradiologists, or adjudicated ground truth (clinical diagnosis, follow-up imaging), with or without an additional reference."
+ },
+ {
+  "id": "E1",
+  "kind": "E",
+  "short": "Animal/phantom/synthetic",
+  "full": "Animal, phantom or fully synthetic data."
+ },
+ {
+  "id": "E2",
+  "kind": "E",
+  "short": "LLM-as-judge only",
+  "full": "Errors identified or graded only by another AI model (LLM-as-judge) without adjudication by qualified human readers."
+ },
+ {
+  "id": "E3",
+  "kind": "E",
+  "short": "<10 cases",
+  "full": "Fewer than 10 cases."
+ },
+ {
+  "id": "E4",
+  "kind": "E",
+  "short": "MRI/CTP only",
+  "full": "MRI-only or CT perfusion-only studies without NCCT/CTA (unless CT data can be separated)."
+ },
+ {
+  "id": "E5",
+  "kind": "E",
+  "short": "No generated text",
+  "full": "Models that output only a class, score, detection or segmentation without generated text (conventional CAD, radiomics-only classifiers, standalone automated ASPECTS)."
+ },
+ {
+  "id": "E6",
+  "kind": "E",
+  "short": "No clinical reference",
+  "full": "No clinical reference read: evaluation only against board-exam answers, multiple-choice keys or teaching-file captions, or only with aggregate text-similarity metrics."
+ },
+ {
+  "id": "E7",
+  "kind": "E",
+  "short": "Review/editorial/abstract/preprint",
+  "full": "Systematic or narrative reviews, editorials, commentaries, letters, protocols, conference abstracts without full text, preprints without peer review, duplicate publications."
+ },
+ {
+  "id": "E8",
+  "kind": "E",
+  "short": "Text-only LLM",
+  "full": "Text-only language models whose input is a written report, clinical vignette or human description of the image (report structuring, summarisation, simplification or data extraction)."
+ },
+ {
+  "id": "E9",
+  "kind": "E",
+  "short": "Trauma-only",
+  "full": "Trauma-only populations."
+ },
+ {
+  "id": "E10",
+  "kind": "E",
+  "short": "Out of scope",
+  "full": "Out of Scope"
+ }
+]

@@ -1,0 +1,11 @@
+{
+  "name": "triagem-revisao-sistematica",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Triagem colaborativa de títulos e resumos (login, administração, log). Sem dependências externas.",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "test": "node --test tests/api.test.mjs"
+  }
+}
