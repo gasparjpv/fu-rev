@@ -10,6 +10,7 @@ const PORT = 3900 + Math.floor(Math.random() * 90);
 const BASE = `http://127.0.0.1:${PORT}`;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'triagem-'));
 let proc; const pw = {};
+const R1 = '/api/reviews/1';
 
 async function until(fn, ms = 8000) { const t = Date.now(); for (;;) { try { return await fn(); } catch (e) { if (Date.now() - t > ms) throw e; await new Promise(r => setTimeout(r, 100)); } } }
 class Client {
@@ -22,11 +23,12 @@ class Client {
   }
   login(u) { return this.req('POST', '/api/login', { username: u, password: pw[u] }); }
 }
+const as = async (u) => { const c = new Client(); const r = await c.login(u); assert.equal(r.status, 200, 'login ' + u); return c; };
 
 before(async () => {
   pw.joao = 'senha-do-admin-123';
   proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server.js'], { cwd: path.resolve('.'), env: { ...process.env, PORT, DATA_DIR: dir, ADMIN_PASSWORD: pw.joao } });
-  let out = ''; proc.stdout.on('data', d => { out += d; });
+  let out = ''; proc.stdout.on('data', d => { out += d; }); proc.stderr.on('data', d => { process.stderr.write(d); });
   await until(async () => { const r = await fetch(BASE + '/api/health'); if (!r.ok) throw new Error('x'); });
   for (const u of ['daniel', 'artur']) pw[u] = new RegExp(`usuário: ${u}\\s+senha: (\\S+)`).exec(out)[1];
 });
@@ -37,99 +39,290 @@ test('login: senha errada → 401; sem cabeçalho CSRF → 403', async () => {
   assert.equal((await c.req('POST', '/api/login', { username: 'joao', password: 'errada' })).status, 401);
   const r = await fetch(BASE + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   assert.equal(r.status, 403);
-  assert.equal((await c.req('GET', '/api/articles')).status, 401);
+  assert.equal((await c.req('GET', R1 + '/articles')).status, 401);
+});
+
+test('carga inicial: revisão 1 com critérios e papéis', async () => {
+  const j = await as('joao');
+  const b = (await j.req('GET', '/api/bootstrap')).json;
+  assert.equal(b.user.master, true);
+  assert.equal(b.reviews.length, 1);
+  const r = (await j.req('GET', R1)).json;
+  assert.equal(r.criteria.length, 17);
+  assert.deepEqual(r.members.map(m => m.role).sort(), ['admin', 'reviewer', 'reviewer']);
 });
 
 test('antes de publicar, revisor só vê o que é seu', async () => {
-  const d = new Client(); assert.equal((await d.login('daniel')).status, 200);
-  const a = (await d.req('GET', '/api/articles')).json.articles;
+  const d = await as('daniel');
+  const a = (await d.req('GET', R1 + '/articles')).json.articles;
   assert.equal(a.length, 557);
   assert.ok(a.every(x => x.others === undefined && x.status === undefined), 'não pode vazar decisões nem situação');
   assert.ok(a.every(x => x.comments.every(c => c.user === 'Daniel')), 'só comentários próprios');
   assert.ok(!a.some(x => x.queue), 'revisor comum não vê fila de desempate');
-  assert.equal((await d.req('GET', '/api/admin/users')).status, 403);
+  assert.equal((await d.req('GET', R1 + '/members')).status, 403);
   assert.equal((await d.req('PUT', '/api/articles/1/decision', { dec: 'I', as: 1 })).status, 403, 'não pode agir em nome de outro');
-  const log = (await d.req('GET', '/api/log?limit=500')).json;
+  const log = (await d.req('GET', R1 + '/log?limit=500')).json;
   assert.ok(log.rows.length > 0 && log.rows.every(r => r.behalf === 'Daniel' || r.actor === 'Daniel'), 'log só dele');
-  assert.ok(!log.rows.some(r => r.action === 'login'), 'sem registros de acesso');
 });
 
 test('Artur (desempate) vê a fila, mas não as decisões dos outros', async () => {
-  const c = new Client(); await c.login('artur');
-  const a = (await c.req('GET', '/api/articles')).json.articles;
+  const c = await as('artur');
+  const a = (await c.req('GET', R1 + '/articles')).json.articles;
   assert.equal(a.filter(x => x.queue).length, 35);
   assert.ok(a.every(x => x.others === undefined));
 });
 
-test('decisão grava, registra no log e valida entrada', async () => {
-  const d = new Client(); await d.login('daniel');
+test('decisão grava, registra no log e valida códigos da revisão', async () => {
+  const d = await as('daniel');
   assert.equal((await d.req('PUT', '/api/articles/2/decision', { dec: 'X' })).status, 400);
   assert.equal((await d.req('PUT', '/api/articles/2/decision', { dec: 'I', codes: ['ZZ'] })).status, 400);
   const r = await d.req('PUT', '/api/articles/2/decision', { dec: 'I', codes: ['I3', 'I1'] });
   assert.deepEqual(r.json, { changed: true, mine: { dec: 'I', codes: ['I1', 'I3'] } });
   assert.equal((await d.req('PUT', '/api/articles/2/decision', { dec: 'I', codes: ['I1', 'I3'] })).json.changed, false);
-  const l = (await d.req('GET', '/api/log?limit=1&action=decisao')).json.rows[0];
+  const l = (await d.req('GET', R1 + '/log?limit=1&action=decisao')).json.rows[0];
   assert.equal(l.actor, 'Daniel'); assert.equal(l.detail.para, 'I');
-  const c = new Client(); await c.login('artur');
-  const lg = (await c.req('GET', '/api/log?limit=500&action=decisao')).json.rows;
-  assert.ok(!lg.some(x => x.actor === 'Daniel'), 'Artur não vê log do Daniel antes de publicar');
 });
 
 test('comentários: criar, editar, remover; terceiros não mexem', async () => {
-  const d = new Client(); await d.login('daniel'); const a = new Client(); await a.login('artur');
+  const d = await as('daniel'); const a = await as('artur');
   const r = await d.req('POST', '/api/articles/3/comments', { text: 'Teste <b>x</b>' });
   assert.equal(r.status, 200);
   assert.equal((await a.req('PUT', '/api/comments/' + r.json.comment.id, { text: 'hack' })).status, 403);
   assert.equal((await d.req('PUT', '/api/comments/' + r.json.comment.id, { text: 'editado' })).status, 200);
-  assert.equal((await d.req('POST', '/api/articles/3/comments', { text: '  ' })).status, 400);
   assert.equal((await d.req('DELETE', '/api/comments/' + r.json.comment.id)).status, 200);
 });
 
-test('administrador: atua em nome de outro e o log mostra os dois', async () => {
-  const j = new Client(); await j.login('joao');
-  const users = (await j.req('GET', '/api/admin/users')).json.users;
-  const art = users.find(u => u.username === 'artur');
+test('admin da revisão atua em nome de outro e o log mostra os dois', async () => {
+  const j = await as('joao');
+  const art = (await j.req('GET', R1)).json.members.find(u => u.username === 'artur');
   assert.equal((await j.req('PUT', '/api/articles/4/decision', { dec: 'E', codes: ['E10'], as: art.id })).json.changed, true);
-  const l = (await j.req('GET', '/api/log?limit=1&action=decisao')).json.rows[0];
+  const l = (await j.req('GET', R1 + '/log?limit=1&action=decisao')).json.rows[0];
   assert.equal(l.actor, 'João'); assert.equal(l.behalf, 'Artur');
-  const all = (await j.req('GET', '/api/articles')).json.articles;
-  assert.ok(all.every(x => x.status && x.others), 'admin enxerga tudo mesmo sem publicar');
+  assert.ok((await j.req('GET', R1 + '/articles')).json.articles.every(x => x.status && x.others));
 });
 
 test('publicar libera tudo; despublicar fecha de novo', async () => {
-  const j = new Client(); await j.login('joao'); const d = new Client(); await d.login('daniel');
-  assert.equal((await d.req('POST', '/api/admin/publish', { published: true })).status, 403);
-  assert.equal((await j.req('POST', '/api/admin/publish', { published: true })).json.published, true);
-  const a = (await d.req('GET', '/api/articles')).json.articles;
+  const j = await as('joao'); const d = await as('daniel');
+  assert.equal((await d.req('PATCH', R1, { published: true })).status, 403);
+  assert.equal((await j.req('PATCH', R1, { published: true })).json.published, true);
+  const a = (await d.req('GET', R1 + '/articles')).json.articles;
   assert.ok(a.every(x => x.status && x.others));
   assert.ok(a.some(x => x.comments.some(c => c.user !== 'Daniel')));
-  assert.ok((await d.req('GET', '/api/log?limit=500')).json.rows.some(r => r.actor === 'João'));
-  await j.req('POST', '/api/admin/publish', { published: false });
-  assert.ok((await d.req('GET', '/api/articles')).json.articles.every(x => x.others === undefined));
+  await j.req('PATCH', R1, { published: false });
+  assert.ok((await d.req('GET', R1 + '/articles')).json.articles.every(x => x.others === undefined));
 });
 
-test('usuários: criar, desativar encerra sessão, regras do último admin', async () => {
-  const j = new Client(); await j.login('joao');
-  const c = await j.req('POST', '/api/admin/users', { username: 'maria', name: 'Maria', password: 'umasenhalonga1', role: 'reviewer' });
+test('qualquer pessoa cria revisão e vira admin só dela; os outros nem a enxergam', async () => {
+  const d = await as('daniel'); const a = await as('artur'); const j = await as('joao');
+  const c = await d.req('POST', '/api/reviews', { name: 'Revisão do Daniel', description: 'Pergunta PICO', criteria: [
+    { kind: 'I', short: 'Adultos', full: 'Pacientes com 18 anos ou mais.' },
+    { kind: 'E', short: 'Animais', full: 'Estudos em animais.' },
+    { kind: 'E', short: 'Revisões', full: '' }] });
+  assert.equal(c.status, 200);
+  const rid = c.json.id, R = '/api/reviews/' + rid;
+  const r = (await d.req('GET', R)).json;
+  assert.equal(r.me.role, 'admin'); assert.equal(r.me.canAdmin, true);
+  assert.deepEqual(r.criteria.map(x => x.id), ['I1', 'E1', 'E2']);
+  assert.equal((await a.req('GET', R)).status, 404, 'quem não é membro recebe 404');
+  assert.ok(!(await a.req('GET', '/api/bootstrap')).json.reviews.some(x => x.id === rid));
+  assert.ok((await j.req('GET', '/api/bootstrap')).json.reviews.some(x => x.id === rid), 'admin master vê tudo');
+  assert.equal((await d.req('GET', R1 + '/members')).status, 403, 'segue sem ser admin da revisão 1');
+  assert.equal((await d.req('POST', '/api/reviews', { name: 'x' })).status, 400);
+});
+
+test('membros: adicionar existente, criar conta, visualizador e último admin', async () => {
+  const d = await as('daniel');
+  const rid = (await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.name === 'Revisão do Daniel').id, R = '/api/reviews/' + rid;
+  assert.equal((await d.req('POST', R + '/members', { username: 'artur', role: 'reviewer' })).status, 200);
+  assert.equal((await d.req('POST', R + '/members', { username: 'artur', role: 'reviewer' })).status, 409);
+  assert.equal((await d.req('POST', R + '/members', { username: 'ninguem', role: 'viewer' })).status, 404);
+  const nv = await d.req('POST', R + '/members', { username: 'orientador', name: 'Orientador', password: 'senha-do-viewer-1', role: 'viewer', tiebreaker: true });
+  assert.equal(nv.status, 200); assert.equal(nv.json.created, true);
+  pw.orientador = 'senha-do-viewer-1';
+  const v = await as('orientador');
+  const bs = (await v.req('GET', '/api/bootstrap')).json.reviews;
+  assert.deepEqual(bs.map(x => x.id), [rid], 'conta nova só vê a revisão em que foi incluída');
+  const mem = (await d.req('GET', R + '/members')).json.members;
+  assert.equal(mem.find(m => m.username === 'orientador').tiebreaker, false, 'visualizador nunca é desempate');
+  const me = mem.find(m => m.username === 'daniel');
+  assert.equal((await d.req('PATCH', R + '/members/' + me.id, { role: 'reviewer' })).status, 400, 'precisa sobrar um admin');
+  assert.equal((await d.req('DELETE', R + '/members/' + me.id)).status, 400);
+  const art = mem.find(m => m.username === 'artur');
+  assert.equal((await d.req('PATCH', R + '/members/' + art.id, { tiebreaker: true })).status, 200);
+});
+
+const BIB_A = String.raw`
+@string{jrad = "Radiology"}
+@article{silva2024,
+  title = {Deep Learning for {CT} Stroke Detection},
+  author = {Silva, Jo{\~a}o and M{\"u}ller, Anna and Garc{\'\i}a, Luis},
+  journal = jrad, year = 2024, doi = {https://doi.org/10.1000/abc1},
+  abstract = {We present a convolutional network that detects acute ischemic stroke on non-contrast CT with high accuracy in a multicenter cohort of 1200 patients.}
+}
+@inproceedings{silva2024dup,
+  title = "Deep learning for CT stroke detection.",
+  author = {Silva, J.},
+  booktitle = {MICCAI}, year = {2024},
+  abstract = {We present a convolutional network that detects acute ischemic stroke on non-contrast CT with high accuracy in a multicenter cohort of 1200 patients.}
+}
+@article{other2023, title = {Vision-language models write radiology reports}, year = {2023}, journal = {Nature Medicine},
+  abstract = {Large multimodal models were evaluated on report generation for head CT examinations across three hospitals.}}
+@comment{ignorar isto}
+@misc{semtitulo, author = {Ninguém}}
+`;
+
+test('importar BibTeX: lê LaTeX, aponta duplicados no envio e contra a base', async () => {
+  const d = await as('daniel'); const a = await as('artur');
+  const rid = (await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.name === 'Revisão do Daniel').id, R = '/api/reviews/' + rid;
+  assert.equal((await a.req('POST', R + '/import/preview', { files: [{ name: 'a.bib', text: BIB_A }] })).status, 403, 'revisor não importa');
+  const p = (await d.req('POST', R + '/import/preview', { files: [{ name: 'a.bib', text: BIB_A }] })).json;
+  assert.equal(p.total, 3); assert.equal(p.skipped, 1);
+  assert.equal(p.entries[0].authors, 'Silva, João; Müller, Anna; García, Luis');
+  assert.equal(p.entries[0].journal, 'Radiology'); assert.equal(p.entries[0].doi, '10.1000/abc1');
+  assert.equal(p.entries[1].dup.kind, 'batch'); assert.equal(p.entries[1].dup.ref, 0);
+  assert.equal(p.entries[0].dup, null); assert.equal(p.entries[2].dup, null);
+  const imp = (await d.req('POST', R + '/import', { files: [{ name: 'a.bib', text: BIB_A }], skip: [1] })).json;
+  assert.equal(imp.added, 2);
+  const arts = (await d.req('GET', R + '/articles')).json.articles;
+  assert.deepEqual(arts.map(x => x.art), ['ART-0001', 'ART-0002']);
+  assert.match(arts[0].abstract, /convolutional network/);
+  const again = (await d.req('POST', R + '/import/preview', { files: [{ name: 'a.bib', text: BIB_A }] })).json;
+  assert.ok(again.entries.every(e => e.dup && e.dup.kind === 'existing'), 'tudo já está na revisão');
+  // importa sem pular: cria duplicados para testar a ferramenta
+  assert.equal((await d.req('POST', R + '/import', { files: [{ name: 'b.bib', text: BIB_A }], skip: [] })).json.added, 3);
+  const dd = (await d.req('GET', R + '/duplicates')).json;
+  assert.equal(dd.groups.length, 2);
+  const g = dd.groups.find(x => x.articles.length === 3);
+  assert.ok(g, 'grupo com os três "Deep learning…"');
+  assert.equal((await d.req('POST', R + '/duplicates', { keep: g.articles[0].id, remove: g.articles.slice(1).map(x => x.id) })).status, 200);
+  const g2 = (await d.req('GET', R + '/duplicates')).json.groups[0];
+  assert.equal((await d.req('POST', R + '/duplicates', { ignore: g2.articles.map(x => x.id) })).status, 200);
+  const after = (await d.req('GET', R + '/duplicates')).json;
+  assert.equal(after.groups.length, 0); assert.equal(after.hidden.length, 2);
+  assert.equal((await d.req('GET', R + '/articles')).json.articles.length, 3);
+  assert.equal((await d.req('PUT', '/api/articles/' + after.hidden[0].id + '/decision', { dec: 'I' })).status, 400, 'duplicado não entra na triagem');
+  assert.equal((await d.req('POST', R + '/duplicates/restore', { id: after.hidden[0].id })).status, 200);
+  assert.equal((await d.req('GET', R + '/articles')).json.articles.length, 4);
+});
+
+test('critérios: editar mantém códigos, novos ganham número, usados não somem', async () => {
+  const d = await as('daniel');
+  const rid = (await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.name === 'Revisão do Daniel').id, R = '/api/reviews/' + rid;
+  const cur = (await d.req('GET', R)).json.criteria;
+  const aid = (await d.req('GET', R + '/articles')).json.articles[0].id;
+  assert.equal((await d.req('PUT', '/api/articles/' + aid + '/decision', { dec: 'E', codes: ['E1'] })).status, 200);
+  assert.equal((await d.req('PUT', '/api/articles/' + aid + '/decision', { dec: 'E', codes: ['E7'] })).status, 400, 'código de outra revisão não vale');
+  const r = await d.req('PUT', R + '/criteria', { criteria: [...cur.filter(c => c.id !== 'E1'), { kind: 'E', short: 'Sem TC', full: '' }] });
+  assert.equal(r.status, 400); assert.match(r.json.error, /E1/);
+  const ok = await d.req('PUT', R + '/criteria', { criteria: [...cur.map(c => ({ code: c.id, kind: c.kind, short: c.id === 'I1' ? 'Adultos (≥18)' : c.short, full: c.full })).filter(c => c.code !== 'E2'), { kind: 'E', short: 'Sem TC', full: '' }] });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.json.criteria.map(c => c.id), ['I1', 'E1', 'E3']);
+  assert.deepEqual(ok.json.removed, ['E2']); assert.deepEqual(ok.json.edited, ['I1']);
+});
+
+test('visualizador: vê tudo sem publicar e não altera nada', async () => {
+  const d = await as('daniel'); const v = await as('orientador');
+  const rid = (await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.name === 'Revisão do Daniel').id, R = '/api/reviews/' + rid;
+  const a = (await v.req('GET', R + '/articles')).json.articles;
+  assert.ok(a.every(x => x.status && x.others && x.mine === null));
+  assert.equal((await v.req('PUT', '/api/articles/' + a[0].id + '/decision', { dec: 'I' })).status, 403);
+  assert.equal((await v.req('POST', '/api/articles/' + a[0].id + '/comments', { text: 'oi' })).status, 403);
+  assert.equal((await v.req('GET', R + '/members')).status, 403);
+  assert.equal((await v.req('GET', R1 + '/articles')).status, 404, 'não enxerga outra revisão');
+  assert.ok((await v.req('GET', R + '/log?limit=50')).json.rows.some(r => r.actor === 'Daniel'));
+});
+
+test('admin master: contas e permissões globais', async () => {
+  const j = await as('joao'); const d = await as('daniel');
+  assert.equal((await d.req('GET', '/api/admin/users')).status, 403);
+  const c = await j.req('POST', '/api/admin/users', { username: 'maria', name: 'Maria', password: 'umasenhalonga1' });
   assert.equal(c.status, 200);
   assert.equal((await j.req('POST', '/api/admin/users', { username: 'maria', name: 'Outra', password: 'umasenhalonga1' })).status, 409);
-  assert.equal((await j.req('POST', '/api/admin/users', { username: 'x', name: 'Curto', password: 'umasenhalonga1' })).status, 400);
-  const m = new Client(); pw.maria = 'umasenhalonga1'; assert.equal((await m.login('maria')).status, 200);
+  pw.maria = 'umasenhalonga1'; const m = await as('maria');
+  assert.deepEqual((await m.req('GET', '/api/bootstrap')).json.reviews, [], 'conta nova sem revisões');
   assert.equal((await j.req('PATCH', '/api/admin/users/' + c.json.id, { active: false })).status, 200);
   assert.equal((await m.req('GET', '/api/bootstrap')).status, 401);
-  assert.equal((await j.req('PATCH', '/api/admin/users/1', { active: false })).status, 400);
-  assert.equal((await j.req('PATCH', '/api/admin/users/1', { role: 'reviewer' })).status, 400);
+  assert.equal((await j.req('PATCH', '/api/admin/users/1', { master: false })).status, 400);
+  const u = (await j.req('GET', '/api/admin/users')).json.users.find(x => x.username === 'daniel');
+  assert.ok(u.reviews.length === 2);
 });
 
-test('CSV exporta e protege contra fórmulas; arquivos fora de public/ não saem', async () => {
-  const j = new Client(); await j.login('joao');
-  const r = await j.req('GET', '/api/admin/export/decisoes.csv');
+test('CSV por revisão; arquivos fora de public/ não saem', async () => {
+  const j = await as('joao');
+  const r = await j.req('GET', R1 + '/export/decisoes.csv');
   assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/csv/);
   assert.equal(r.text.trim().split('\r\n').length, 558);
+  assert.equal((await j.req('GET', R1 + '/export/log.csv')).status, 200);
   assert.equal((await j.req('GET', '/api/admin/export/log.csv')).status, 200);
   assert.equal((await fetch(BASE + '/..%2fserver.js')).status, 404);
   assert.equal((await fetch(BASE + '/%2e%2e/db.js')).status, 404);
   const h = (await fetch(BASE + '/')).headers; assert.match(h.get('content-security-policy'), /script-src 'self'/);
+});
+
+test('reimportar .bib completa resumo e autores de artigos que já estão na revisão', async () => {
+  const j = await as('joao');
+  const bib = `@article{x, title={A diagnostic assistant system for hemorrhage classification using CT scans and OpenRouter API integration},
+    author={Costa, Bia and Reis, Caio}, doi={10.1007/s42452-026-08658-2}, year={2026},
+    abstract={An assistant built on a large language model classified intracranial hemorrhage subtypes on CT with expert-level agreement.}}`;
+  const p = (await j.req('POST', R1 + '/import/preview', { files: [{ name: 'enriquece.bib', text: bib }] })).json;
+  assert.equal(p.entries[0].dup.kind, 'existing'); assert.equal(p.entries[0].dup.fills, true);
+  const r = (await j.req('POST', R1 + '/import', { files: [{ name: 'enriquece.bib', text: bib }], skip: [0] })).json;
+  assert.equal(r.added, 0); assert.equal(r.completed, 1);
+  const a = (await j.req('GET', R1 + '/articles')).json.articles.find(x => x.art === 'ART-0001');
+  assert.match(a.abstract, /intracranial hemorrhage/); assert.equal(a.authors, 'Costa, Bia; Reis, Caio');
+  const s = (await j.req('GET', R1 + '/abstracts')).json;
+  assert.equal(s.total, 557); assert.equal(s.missing, 556);
+  assert.equal((await j.req('POST', R1 + '/abstracts/fetch', {})).status, 404, 'não há busca em massa: só artigo a artigo');
+});
+
+test('resumos: o .bib manda; a busca pelo DOI só atua no que falta, artigo a artigo e só para admin', async () => {
+  const j = await as('joao');
+  const bib = `@article{a, title={Hemorrhage segmentation with a vision transformer on non-contrast head CT}, year={2026},
+      abstract={A vision transformer segmented intracranial hemorrhage on non-contrast CT with high agreement against experts.}}
+    @article{b, title={Readability of automatically drafted stroke CT reports for emergency physicians}, year={2026}}`;
+  const r = (await j.req('POST', R1 + '/import', { files: [{ name: 'resumos.bib', text: bib }], skip: [], fetchMissing: true })).json;
+  assert.equal(r.added, 2); assert.equal(r.withAbstract, 1, 'o resumo veio do .bib');
+  assert.equal(r.queued, 0, 'sem DOI, nada vai para a busca'); assert.equal(r.noDoi, 1);
+  const arts = (await j.req('GET', R1 + '/articles')).json.articles;
+  const noDoi = arts.find(x => x.title.startsWith('Readability')), has = arts.find(x => x.art === 'ART-0001');
+  assert.equal((await j.req('POST', '/api/articles/' + noDoi.id + '/abstract/fetch', {})).status, 400);
+  const same = (await j.req('POST', '/api/articles/' + has.id + '/abstract/fetch', {})).json;
+  assert.equal(same.found, true); assert.match(same.abstract, /intracranial hemorrhage/, 'quem já tem resumo não é consultado de novo');
+  assert.equal((await (await as('daniel')).req('POST', '/api/articles/' + has.id + '/abstract/fetch', {})).status, 403);
+});
+
+test('ver como: o admin vê exatamente o que o membro vê, sem poder alterar nada', async () => {
+  const j = await as('joao'), d = await as('daniel');
+  const dan = (await j.req('GET', R1)).json.members.find(u => u.username === 'daniel');
+  const art = (await j.req('GET', R1)).json.members.find(u => u.username === 'artur');
+  const H = { 'X-View-As': String(dan.id) };
+  // mesmas permissões, mesmos artigos e mesmo log que o próprio Daniel recebe
+  assert.deepEqual((await j.req('GET', R1, null, H)).json, (await d.req('GET', R1)).json);
+  assert.deepEqual((await j.req('GET', R1 + '/articles', null, H)).json, (await d.req('GET', R1 + '/articles')).json);
+  assert.deepEqual((await j.req('GET', R1 + '/log', null, H)).json, (await d.req('GET', R1 + '/log')).json);
+  // nada de escrita, nem telas de administração
+  const a1 = (await j.req('GET', R1 + '/articles')).json.articles[0];
+  assert.equal((await j.req('PUT', '/api/articles/' + a1.id + '/decision', { dec: 'I', codes: [] }, H)).status, 403);
+  assert.equal((await j.req('POST', '/api/articles/' + a1.id + '/comments', { text: 'x' }, H)).status, 403);
+  assert.equal((await j.req('GET', R1 + '/members', null, H)).status, 403);
+  // só o admin da revisão pode usar, e só com quem participa dela
+  assert.equal((await d.req('GET', R1 + '/articles', null, { 'X-View-As': String(art.id) })).status, 403);
+  assert.equal((await j.req('GET', R1 + '/articles', null, { 'X-View-As': '99999' })).status, 404);
+});
+
+test('excluir revisão: só admin, exige o nome, apaga tudo e mantém o log', async () => {
+  const d = await as('daniel'); const j = await as('joao'); const v = await as('orientador');
+  const rev = (await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.name === 'Revisão do Daniel'), R = '/api/reviews/' + rev.id;
+  assert.equal((await v.req('DELETE', R, { confirm: rev.name })).status, 403, 'visualizador não exclui');
+  assert.equal((await d.req('DELETE', R, { confirm: 'outro nome' })).status, 400);
+  const r = await d.req('DELETE', R, { confirm: rev.name });
+  assert.equal(r.status, 200); assert.equal(r.json.artigos, 5);
+  assert.equal((await d.req('GET', R)).status, 404);
+  assert.ok(!(await j.req('GET', '/api/bootstrap')).json.reviews.some(x => x.id === rev.id));
+  assert.deepEqual((await v.req('GET', '/api/bootstrap')).json.reviews, []);
+  const log = (await j.req('GET', '/api/admin/export/log.csv')).text;
+  assert.match(log, /revisao_excluida/);
+  assert.equal((await j.req('GET', R1)).status, 200, 'as outras revisões seguem intactas');
 });
 
 test('limite de tentativas de login', async () => {

@@ -1,5 +1,6 @@
 'use strict';
-/* Triagem colaborativa — interface (sem frameworks). Todo texto vindo do servidor entra via textContent. */
+/* Triagem colaborativa — interface (sem frameworks). Todo texto vindo do servidor entra via textContent.
+   Rotas: #/ (revisões) · #/nova · #/usuarios (admin master) · #/r/<id>/<triagem|resumo|log|artigos|config> */
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, props, ...kids) => {
   const e = document.createElement(tag);
@@ -16,6 +17,7 @@ const el = (tag, props, ...kids) => {
 
 const DEC = { I: 'Incluir', E: 'Excluir', M: 'Talvez' };
 const DEC_PAST = { I: 'Incluiu', E: 'Excluiu', M: 'Talvez' };
+const ROLE = { admin: 'Administrador', reviewer: 'Revisor', viewer: 'Visualizador' };
 const STATUS = {
   incluido_consenso: 'Incluído (consenso)', excluido_consenso: 'Excluído (consenso)', duvida_consenso: 'Em dúvida (consenso)',
   incluido_desempate: 'Incluído (desempate)', excluido_desempate: 'Excluído (desempate)', talvez_desempate: 'Talvez (desempate)',
@@ -23,30 +25,43 @@ const STATUS = {
 };
 const ACTION = {
   decisao: 'Decisão', comentario_criado: 'Comentário', comentario_editado: 'Comentário editado', comentario_removido: 'Comentário removido',
-  importacao: 'Importação (Rayyan)', publicacao: 'Publicação', despublicacao: 'Despublicação', usuario_criado: 'Usuário criado',
-  usuario_alterado: 'Usuário alterado', senha_redefinida: 'Senha redefinida', senha_alterada: 'Senha alterada', login: 'Login', login_falhou: 'Login falhou',
+  importacao: 'Importação (Rayyan)', importacao_bib: 'Importação BibTeX', duplicado_marcado: 'Marcado como duplicado', duplicado_desfeito: 'Duplicado restaurado',
+  nao_duplicado: 'Não são duplicados', publicacao: 'Publicação', despublicacao: 'Despublicação', revisao_criada: 'Revisão criada', revisao_alterada: 'Revisão alterada',
+  criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI',
 };
+const PUBLIC_ACTIONS = ['decisao', 'comentario_criado', 'comentario_editado', 'comentario_removido', 'importacao'];
 const PAGE = 30;
+const FILTERS = () => ({ q: '', mine: 'all', code: '', queue: false, status: '', reveal: false });
 
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* */ } } };
 const S = {
-  boot: null, user: null, articles: [], targetId: null, view: 'triagem', limit: PAGE,
-  f: { q: '', mine: 'all', code: '', queue: false, status: '', reveal: false },
-  log: { rows: [], total: 0, f: { user: '', action: '', q: '' } },
+  mode: store.get('triagem.modo') === 'leitura' ? 'leitura' : 'lista', cur: null, curIdx: 0,
+  user: null, reviews: [], rid: null, rb: null, articles: [], targetId: null, view: 'home', limit: PAGE,
+  // "Ver como": id do membro cuja visão o admin está vendo (só leitura); va guarda o que é do próprio admin.
+  viewAs: null, va: null,
+  f: FILTERS(), log: { rows: [], total: 0, f: { user: '', action: '', q: '' } },
 };
 
 /* ---------- utilidades ---------- */
 const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); } catch { return iso; } };
+const fmtDay = (iso) => { try { return new Date(iso).toLocaleDateString('pt-BR'); } catch { return iso; } };
 const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : null);
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+// Estimativa de tempo da busca de resumos (mesma conta do servidor: o Crossref aceita até 4 consultas/s).
+const absEta = (n) => n ? Math.ceil(15 + n * 0.35) : 0;
+const dur = (sec) => sec < 60 ? 'menos de 1 minuto' : 'até ' + plural(Math.ceil(sec / 60), 'minuto', 'minutos');
+const hhmm = (d) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 let toastT;
-function toast(msg, err) {
+function toast(msg, err, ms) {
   const t = $('#toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
-  clearTimeout(toastT); toastT = setTimeout(() => { t.className = ''; }, err ? 5000 : 1800);
+  clearTimeout(toastT); toastT = setTimeout(() => { t.className = ''; }, ms || (err ? 5000 : 1800));
 }
 async function api(path, { method = 'GET', body } = {}) {
-  const r = await fetch(path, { method, credentials: 'same-origin', headers: { 'X-Requested-With': 'review-funnel', ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const va = S.viewAs && S.rid && (path === R() || path.startsWith(R() + '/') || path.startsWith(R() + '?')) ? { 'X-View-As': String(S.viewAs) } : {};
+  const r = await fetch(path, { method, credentials: 'same-origin', headers: { 'X-Requested-With': 'review-funnel', ...va, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && !path.endsWith('/login')) { S.user = null; renderLogin(); throw new Error(j.error || 'Sessão expirada.'); }
-  if (!r.ok) throw new Error(j.error || 'Erro ' + r.status);
+  if (!r.ok) { const e = new Error(j.error || 'Erro ' + r.status); e.status = r.status; throw e; }
   return j;
 }
 function dialog(title, bodyNodes, buttons) {
@@ -63,21 +78,44 @@ function randomPw() {
   const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const b = new Uint32Array(14); crypto.getRandomValues(b);
   return [...b].map(x => a[x % a.length]).join('');
 }
-const activeUsers = () => S.boot.users.filter(u => u.active);
-const userName = (id) => (S.boot.users.find(u => u.id === Number(id)) || {}).name || '?';
-const showOthers = () => S.boot.seesAll && (S.boot.published || S.user.role !== 'admin' || S.f.reveal);
-const acting = () => S.targetId && S.targetId !== S.user.id;
-const codeInfo = (id) => S.boot.codes.find(c => c.id === id);
+// replaceChildren sem nulos nem listas aninhadas.
+const put = (node, ...kids) => node.replaceChildren(...kids.flat(Infinity).filter(x => x != null && x !== false));
+const field = (label, input, hint) => el('div', { class: 'fld' }, el('label', null, label, input), hint ? el('small', null, hint) : null);
 
-function logoEl() {
-  const box = el('div', { class: 'logo' });
-  const img = el('img', { src: 'https://www.unicamp.br/wp-content/themes/bx-unicamp-multisite/assets/img/logo-unicamp.svg', alt: 'Unicamp', referrerpolicy: 'no-referrer' });
-  const fallback = () => box.replaceChildren(el('span', { class: 'wm' }, 'UNICAMP'));
-  img.addEventListener('error', fallback);
-  setTimeout(() => { if (img.isConnected && !(img.complete && img.naturalWidth > 0)) fallback(); }, 4000);
-  box.append(img);
-  return box;
+// Logo oficial da Faculdade de Tecnologia (Unicamp); versão negativa no tema escuro.
+function logoEl(cls = 'logo') {
+  return el('picture', { class: cls },
+    el('source', { srcset: '/img/ft-horizontal-neg.png', media: '(prefers-color-scheme: dark)' }),
+    el('img', { src: '/img/ft-horizontal.png', alt: 'Faculdade de Tecnologia, Unicamp', width: '560', height: '128' }));
 }
+// Traço com terminal em anel, o mesmo desenho das linhas do logo da FT.
+function trace(pct, label) {
+  const t = el('div', { class: 'trace', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(pct)), 'aria-label': label },
+    el('i', { class: 'fill' }), el('i', { class: 'node' }));
+  t.style.setProperty('--p', pct.toFixed(2) + '%');
+  return t;
+}
+
+/* ---------- estado da revisão aberta ---------- */
+const me = () => S.rb.me;
+const screenerList = () => S.rb.members.filter(m => S.rb.screeners.includes(m.id));
+const userName = (id) => (S.rb.members.find(u => u.id === Number(id)) || {}).name || (Number(id) === S.user.id ? S.user.name : '?');
+// Quem a tela representa: o próprio usuário, ou o membro escolhido em "Ver como".
+const self = () => S.viewAs || S.user.id;
+const viewing = () => !!S.viewAs;
+const acting = () => S.targetId !== self();
+const editable = () => S.rb.screeners.includes(S.targetId);
+// Pode decidir, comentar e buscar resumo: nunca durante o "Ver como".
+const canWrite = () => !viewing() && editable();
+const showOthers = () => S.rb.seesAll && (S.rb.review.published || !me().canAdmin || S.f.reveal || !editable());
+const R = (p = '') => '/api/reviews/' + S.rid + p;
+const roleLabel = () => roleLabelOf(me());
+const roleLabelOf = (m) => {
+  if (!m.role) return 'Admin master';
+  if (m.role === 'reviewer') return m.tiebreaker ? 'Revisor de desempate' : 'Revisor';
+  if (m.role === 'admin') return m.canScreen ? 'Administrador e revisor' : 'Administrador';
+  return ROLE[m.role];
+};
 
 /* ---------- login ---------- */
 function renderLogin(msg) {
@@ -86,7 +124,7 @@ function renderLogin(msg) {
   const p = el('input', { type: 'password', id: 'lp', autocomplete: 'current-password', required: true });
   const err = el('div', { class: 'err', role: 'alert' }, msg || '');
   const form = el('form', { class: 'loginbox' },
-    logoEl(), el('h1', null, 'Triagem de títulos e resumos'), el('p', { class: 's' }, 'Revisão sistemática · acesso restrito aos revisores'),
+    el('h2', null, 'Entrar'),
     el('label', { for: 'lu' }, 'Usuário'), u, el('label', { for: 'lp' }, 'Senha'), p,
     el('button', { class: 'btn pri', type: 'submit' }, 'Entrar'), err);
   form.addEventListener('submit', async (e) => {
@@ -94,73 +132,275 @@ function renderLogin(msg) {
     try { await api('/api/login', { method: 'POST', body: { username: u.value, password: p.value } }); await start(); }
     catch (x) { err.textContent = x.message; p.value = ''; p.focus(); }
   });
-  app.replaceChildren(form); u.focus();
+  const side = el('div', { class: 'login-brand' }, logoEl('logo big'),
+    el('h1', null, 'Triagem de revisões sistemáticas'),
+    el('p', null, 'Títulos e resumos avaliados por mais de um revisor, com critérios do protocolo, desempate e registro de cada alteração.'),
+    trace(62, ''));
+  side.lastChild.setAttribute('aria-hidden', 'true'); side.lastChild.removeAttribute('role');
+  app.replaceChildren(el('div', { class: 'login' }, side, form)); u.focus();
 }
 
-/* ---------- estrutura ---------- */
+/* ---------- navegação ---------- */
 async function start() {
-  S.boot = await api('/api/bootstrap');
-  S.user = S.boot.user; S.targetId = S.user.id;
-  S.f.queue = S.user.tiebreaker;
-  S.f.reveal = false;
+  const b = await api('/api/bootstrap');
+  S.user = b.user; S.reviews = b.reviews; S.rid = null; S.rb = null;
+  await route();
+}
+function parseHash() {
+  const p = location.hash.replace(/^#\/?/, '').split('/');
+  if (p[0] === 'r' && /^\d+$/.test(p[1] || '')) return { rid: Number(p[1]), view: ['triagem', 'resumo', 'log', 'artigos', 'config'].includes(p[2]) ? p[2] : 'triagem' };
+  if (p[0] === 'nova') return { view: 'nova' };
+  if (p[0] === 'usuarios') return { view: 'usuarios' };
+  return { view: 'home' };
+}
+async function route() {
+  const t = parseHash();
+  if (t.rid) {
+    if (S.rid !== t.rid || !S.rb) {
+      try { await openReview(t.rid); } catch (e) { toast(e.message, true); location.hash = '#/'; return; }
+    }
+    S.view = t.view;
+  } else {
+    S.rid = null; S.rb = null; S.view = t.view;
+    if (t.view === 'home') { try { S.reviews = (await api('/api/reviews')).reviews; } catch (e) { toast(e.message, true); } }
+  }
+  render();
+}
+function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
+async function openReview(rid) {
+  S.viewAs = null;
+  S.rb = await api('/api/reviews/' + rid);
+  S.va = { canAdmin: S.rb.me.canAdmin, role: roleLabelOf(S.rb.me) };
+  S.rid = rid; S.targetId = S.user.id; S.limit = PAGE; S.cur = null; S.curIdx = 0;
+  S.f = { ...FILTERS(), queue: S.rb.me.tiebreaker };
+  S.log = { rows: [], total: 0, f: { user: '', action: '', q: '' } };
   await loadArticles();
-  const h = location.hash.slice(1);
-  S.view = ['triagem', 'resumo', 'log', 'admin'].includes(h) ? h : 'triagem';
+}
+async function reloadReview() {
+  S.rb = await api(R());
+  if (!viewing()) S.va = { canAdmin: S.rb.me.canAdmin, role: roleLabelOf(S.rb.me) };
+  if (!S.rb.screeners.includes(S.targetId)) S.targetId = self();
+  await loadArticles();
+}
+// Troca a visão: null volta para a do próprio admin. Tudo é recarregado do servidor com as permissões da pessoa.
+async function setViewAs(id) {
+  const prev = S.viewAs;
+  S.viewAs = id || null;
+  try {
+    S.rb = await api(R());
+    S.targetId = self(); S.limit = PAGE; S.cur = null; S.curIdx = 0;
+    S.f = { ...FILTERS(), queue: S.rb.me.tiebreaker };
+    S.log = { rows: [], total: 0, f: { user: '', action: '', q: '' } };
+    await loadArticles();
+  } catch (e) {
+    toast(e.message, true); S.viewAs = prev;
+    try { S.rb = await api(R()); S.targetId = self(); await loadArticles(); } catch { /* */ }
+  }
   render();
 }
 async function loadArticles() {
-  const r = await api('/api/articles' + (acting() ? '?as=' + S.targetId : ''));
-  S.articles = r.articles; S.boot.published = r.published;
+  const r = await api(R('/articles') + (acting() ? '?as=' + S.targetId : ''));
+  S.articles = r.articles; S.rb.review.published = r.published;
 }
+
 function tabs() {
-  const t = [['triagem', 'Triagem']];
-  if (S.boot.seesAll) t.push(['resumo', 'Resumo']);
-  t.push(['log', 'Log']);
-  if (S.user.role === 'admin') t.push(['admin', 'Administração']);
+  if (!S.rb) {
+    const t = [['#/', 'Revisões', 'home']];
+    if (S.user.master) t.push(['#/usuarios', 'Contas', 'usuarios']);
+    return t;
+  }
+  const b = '#/r/' + S.rid + '/';
+  const t = [[b + 'triagem', 'Triagem', 'triagem']];
+  if (S.rb.seesAll) t.push([b + 'resumo', 'Resumo', 'resumo']);
+  t.push([b + 'log', 'Log', 'log']);
+  if (me().canAdmin && !viewing()) t.push([b + 'artigos', 'Artigos', 'artigos'], [b + 'config', 'Configuração', 'config']);
   return t;
 }
-function render() {
-  if (S.view === 'resumo' && !S.boot.seesAll) S.view = 'triagem';
-  if (S.view === 'admin' && S.user.role !== 'admin') S.view = 'triagem';
-  const roleTxt = S.user.role === 'admin' ? 'Administrador' : (S.user.tiebreaker ? 'Revisor · desempate' : 'Revisor');
-  const header = el('header', { class: 'top' }, el('div', { class: 'wrap' },
-    el('div', { class: 'head' }, logoEl(),
-      el('div', { class: 'ttl' }, el('h1', null, 'Triagem de títulos e resumos'), el('div', { class: 'sub' }, 'Revisão sistemática · erros clínicos em laudos de TC de AVC agudo gerados por VLMs')),
-      el('div', { class: 'me' }, el('div', { class: 'who' }, S.user.name, el('small', null, roleTxt)),
-        el('button', { class: 'btn ghost sm', type: 'button', onclick: changePassword }, 'Senha'),
-        el('button', { class: 'btn ghost sm', type: 'button', onclick: logout }, 'Sair'))),
-    el('nav', { class: 'tabs', 'aria-label': 'Seções' }, tabs().map(([k, n]) => el('button', { type: 'button', 'aria-current': S.view === k ? 'page' : null, onclick: () => go(k) }, n)))));
-  let msg, cls = 'banner';
-  if (acting()) { msg = [el('b', null, 'Atuando em nome de ' + userName(S.targetId) + '.'), ' As alterações ficam no log com o seu nome e o dele.']; cls += ' act'; }
-  else if (S.boot.published) msg = [el('b', null, 'Resultados publicados:'), ' todos veem as decisões e comentários dos demais.'];
-  else if (S.user.role === 'admin') msg = [el('b', null, 'Resultados não publicados:'), ' os revisores veem apenas o que eles mesmos escolheram. Você enxerga tudo.'];
-  else msg = [el('b', null, 'Resultados ainda não publicados:'), ' você vê apenas as suas próprias decisões e comentários.'];
-  const banner = el('div', { class: cls }, el('div', { class: 'wrap' }, msg));
-  const main = el('main', { class: 'wrap', id: 'main' });
-  $('#app').replaceChildren(header, banner, main);
-  ({ triagem: viewTriage, resumo: viewResumo, log: viewLog, admin: viewAdmin })[S.view](main);
+// Seletor "Ver como" na barra superior (só para quem administra a revisão).
+function viewAsPicker() {
+  if (!S.rb || !S.va || !S.va.canAdmin) return null;
+  const others = S.rb.members.filter(u => u.id !== S.user.id);
+  if (!others.length) return null;
+  const sel = el('select', { id: 'vas', 'aria-label': 'Ver como' },
+    el('option', { value: '' }, 'Minha visão'),
+    others.map(u => el('option', { value: u.id }, u.name + ' (' + (u.role === 'reviewer' && u.tiebreaker ? 'revisor de desempate' : ROLE[u.role].toLowerCase()) + (u.active ? '' : ', inativo') + ')')));
+  sel.value = S.viewAs ? String(S.viewAs) : '';
+  sel.addEventListener('change', () => setViewAs(Number(sel.value) || null));
+  return el('div', { class: 'vas' + (viewing() ? ' on' : '') }, el('label', { for: 'vas' }, 'Ver como'), sel);
 }
-function go(v) { S.view = v; history.replaceState(null, '', '#' + v); render(); window.scrollTo(0, 0); }
-async function logout() { try { await api('/api/logout', { method: 'POST', body: {} }); } catch { /* */ } S.user = null; renderLogin(); }
+
+function render() {
+  if (S.rb) {
+    if (S.view === 'resumo' && !S.rb.seesAll) S.view = 'triagem';
+    if (['artigos', 'config'].includes(S.view) && (!me().canAdmin || viewing())) S.view = 'triagem';
+  }
+  if (S.view === 'usuarios' && !S.user.master) S.view = 'home';
+  const inRev = !!S.rb;
+  const header = el('header', { class: 'top' }, el('div', { class: 'wrap' },
+    el('div', { class: 'head' }, el('a', { href: '#/', class: 'logo-link', 'aria-label': 'Todas as revisões' }, logoEl()),
+      el('div', { class: 'ttl' },
+        inRev ? el('a', { class: 'crumb', href: '#/' }, 'Todas as revisões') : el('div', { class: 'crumb' }, 'Triagem de títulos e resumos'),
+        el('h1', null, inRev ? S.rb.review.name : 'Revisões sistemáticas')),
+      el('div', { class: 'me' }, el('span', { class: 'avatar', 'aria-hidden': 'true' }, S.user.name.slice(0, 1)),
+        el('div', { class: 'who' }, S.user.name, el('small', null, inRev ? S.va.role : (S.user.master ? 'Admin master' : ''))),
+        el('button', { class: 'btn quiet sm', type: 'button', onclick: changePassword }, 'Senha'),
+        el('button', { class: 'btn quiet sm', type: 'button', onclick: logout }, 'Sair'))),
+    el('div', { class: 'navrow' },
+      el('nav', { class: 'tabs', 'aria-label': 'Seções' }, tabs().map(([h, n, v]) => el('a', { href: h, 'aria-current': S.view === v ? 'page' : null }, n))),
+      viewAsPicker())));
+  const parts = [header];
+  if (inRev) parts.push(banner());
+  const main = el('main', { class: 'wrap', id: 'main' });
+  parts.push(main);
+  $('#app').replaceChildren(...parts);
+  const views = { home: viewHome, nova: viewNew, usuarios: viewUsers, triagem: viewTriage, resumo: viewResumo, log: viewLog, artigos: viewArticles, config: viewConfig };
+  views[S.view](main);
+}
+function banner() {
+  let msg, cls = 'banner';
+  const pub = S.rb.review.published;
+  if (viewing()) {
+    return el('div', { class: 'banner va' }, el('div', { class: 'wrap' }, el('span', null,
+      el('b', null, 'Vendo como ' + userName(S.viewAs) + ' (' + roleLabel().toLowerCase() + ').'),
+      ' É exatamente o que essa pessoa vê' + (me().canAdmin || S.rb.seesAll ? '' : ': só as próprias decisões e comentários') + '. Só visualização, nada pode ser alterado.'),
+      el('button', { class: 'btn sm', type: 'button', onclick: () => setViewAs(null) }, 'Voltar à minha visão')));
+  }
+  if (acting()) { msg = [el('b', null, 'Atuando em nome de ' + userName(S.targetId) + '.'), ' As alterações ficam no log com o seu nome e o dele.']; cls += ' act'; }
+  else if (me().role === 'viewer') { msg = [el('b', null, 'Modo de visualização:'), ' você acompanha as decisões e os comentários de todos os revisores, sem alterar nada.']; cls += ' view'; }
+  else if (me().canAdmin && !me().canScreen) msg = [el('b', null, 'Você administra esta revisão sem fazer triagem.'), ' Vê tudo; para decidir em nome de alguém, use "Atuar em nome de".'];
+  else if (pub) msg = [el('b', null, 'Resultados publicados:'), ' todos veem as decisões e comentários dos demais.'];
+  else if (me().canAdmin) msg = [el('b', null, 'Resultados não publicados:'), ' os revisores veem apenas o que eles mesmos escolheram. Você enxerga tudo.'];
+  else msg = [el('b', null, 'Resultados ainda não publicados:'), ' você vê apenas as suas próprias decisões e comentários.'];
+  return el('div', { class: cls }, el('div', { class: 'wrap' }, msg));
+}
+async function logout() { try { await api('/api/logout', { method: 'POST', body: {} }); } catch { /* */ } S.user = null; S.rb = null; S.rid = null; renderLogin(); }
 async function changePassword() {
   const cur = el('input', { type: 'password', autocomplete: 'current-password' });
   const nw = el('input', { type: 'password', autocomplete: 'new-password' });
-  const r = await dialog('Alterar senha', [el('div', null, 'Senha atual', cur), el('div', null, 'Nova senha (mínimo 10 caracteres)', nw)],
+  const r = await dialog('Alterar senha', [field('Senha atual', cur), field('Nova senha', nw, 'Mínimo de 10 caracteres.')],
     [{ label: 'Cancelar', value: false }, { label: 'Salvar', value: true, cls: 'pri' }]);
   if (!r) return;
   try { await api('/api/me/password', { method: 'POST', body: { current: cur.value, new: nw.value } }); toast('Senha alterada.'); } catch (e) { toast(e.message, true); }
 }
 
+/* ---------- revisões (início) ---------- */
+function viewHome(main) {
+  const list = S.reviews;
+  main.append(el('div', { class: 'pagehead' },
+    el('div', null, el('h2', null, S.user.master ? 'Todas as revisões' : 'Suas revisões'),
+      el('p', null, S.user.master ? 'Como admin master, você vê e administra todas.' : 'Só aparecem as revisões em que você tem um papel.')),
+    el('a', { class: 'btn pri', href: '#/nova' }, 'Nova revisão')));
+  if (!list.length) {
+    main.append(el('div', { class: 'empty' }, el('h3', null, 'Você ainda não participa de nenhuma revisão'),
+      el('p', null, 'Crie uma revisão nova, ou peça ao administrador de uma revisão para incluir você.'),
+      el('a', { class: 'btn pri', href: '#/nova' }, 'Criar revisão')));
+    return;
+  }
+  main.append(el('div', { class: 'rgrid' }, list.map(r => {
+    const role = r.role ? (r.role === 'reviewer' && r.tiebreaker ? 'Revisor de desempate' : ROLE[r.role]) : 'Admin master';
+    const pct = r.screens && r.articles ? r.done / r.articles * 100 : null;
+    const canDelete = r.role === 'admin' || S.user.master;
+    return el('div', { class: 'rcard' },
+      el('div', { class: 'rtop' }, el('span', { class: 'badge ' + (r.role || 'master') }, role), r.published ? el('span', { class: 'badge pub' }, 'Publicada') : null,
+        canDelete ? el('button', { class: 'btn quiet sm rdel', type: 'button', 'aria-label': 'Excluir a revisão ' + r.name, onclick: () => deleteReview(r) }, 'Excluir') : null),
+      el('h3', null, el('a', { class: 'rlink', href: '#/r/' + r.id + '/triagem' }, r.name)),
+      r.description ? el('p', { class: 'desc' }, r.description) : null,
+      el('div', { class: 'rmeta' }, el('span', null, plural(r.articles, 'artigo', 'artigos')), el('span', null, plural(r.people, 'pessoa', 'pessoas')), el('span', null, 'Criada em ' + fmtDay(r.created_at))),
+      pct !== null ? el('div', { class: 'rprog' }, el('span', null, 'Você decidiu ' + r.done + ' de ' + r.articles), trace(pct, 'Seu progresso')) : null);
+  })));
+}
+
+async function deleteReview(r) {
+  const inp = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Nome da revisão' });
+  const pending = dialog('Excluir revisão', [
+    el('p', null, 'Isto apaga de vez ', el('b', null, plural(r.articles, 'artigo', 'artigos')), ' e todas as decisões, comentários, critérios e pessoas desta revisão. Não dá para desfazer. O log de auditoria é mantido.'),
+    el('p', null, 'Se quiser guardar os resultados, baixe antes o CSV de decisões em Configuração.'),
+    field('Digite o nome da revisão para confirmar: ' + r.name, inp)],
+    [{ label: 'Cancelar', value: false }, { label: 'Excluir revisão', value: true, cls: 'danger' }]);
+  const ok = $('#dlg .acts .danger'); ok.disabled = true;
+  inp.addEventListener('input', () => { ok.disabled = inp.value.trim() !== r.name; });
+  inp.focus();
+  if (!(await pending)) return;
+  try {
+    await api('/api/reviews/' + r.id, { method: 'DELETE', body: { confirm: inp.value.trim() } });
+    toast('Revisão excluída.');
+    S.reviews = (await api('/api/reviews')).reviews; render();
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ---------- editor de critérios (usado na criação e na configuração) ---------- */
+function criteriaEditor(initial) {
+  let items = initial.map(c => ({ code: c.id || c.code || null, kind: c.kind, short: c.short, full: c.full || '' }));
+  const box = el('div', { class: 'crit' });
+  const draw = () => {
+    box.replaceChildren(...[['I', 'Critérios de inclusão'], ['E', 'Critérios de exclusão']].map(([kind, title]) => {
+      const rows = items.filter(c => c.kind === kind);
+      return el('section', { class: 'critsec ' + kind },
+        el('h3', null, title, el('span', { class: 'n' }, rows.length)),
+        rows.length ? null : el('p', { class: 'meta' }, 'Nenhum critério ainda.'),
+        rows.map(c => {
+          const s = el('input', { type: 'text', maxlength: '60', value: c.short, placeholder: 'Ex.: Estudos em adultos', 'aria-label': 'Texto curto' });
+          s.addEventListener('input', () => { c.short = s.value; });
+          const f = el('textarea', { maxlength: '4000', placeholder: 'Texto completo, como está no protocolo', 'aria-label': 'Texto do protocolo', rows: '2' });
+          f.value = c.full; f.addEventListener('input', () => { c.full = f.value; });
+          return el('div', { class: 'critrow' },
+            el('span', { class: 'code ' + kind }, c.code || 'novo'),
+            el('div', { class: 'critf' }, s, f),
+            el('button', { class: 'btn quiet sm', type: 'button', onclick: () => { items = items.filter(x => x !== c); draw(); } }, 'Remover'));
+        }),
+        el('button', { class: 'btn sm', type: 'button', onclick: () => { items.push({ code: null, kind, short: '', full: '' }); draw(); box.querySelector(`.critsec.${kind} .critrow:last-of-type input`).focus(); } },
+          kind === 'I' ? 'Adicionar critério de inclusão' : 'Adicionar critério de exclusão'));
+    }));
+  };
+  draw();
+  return {
+    node: box,
+    get: () => items.filter(c => c.short.trim() || c.full.trim()).map(c => ({ code: c.code || undefined, kind: c.kind, short: c.short.trim(), full: c.full.trim() })),
+    set: (list) => { items = list.map(c => ({ code: null, kind: c.kind, short: c.short, full: c.full || '' })); draw(); },
+  };
+}
+
+/* ---------- nova revisão ---------- */
+function viewNew(main) {
+  const name = el('input', { type: 'text', maxlength: '200', placeholder: 'Ex.: Erros de VLMs em laudos de TC de AVC' });
+  const desc = el('textarea', { maxlength: '4000', rows: '3', placeholder: 'Pergunta de pesquisa, PICO, link para o protocolo…' });
+  const scr = el('input', { type: 'checkbox', id: 'nscr' }); scr.checked = true;
+  const ce = criteriaEditor([]);
+  const copy = S.reviews.length ? el('select', { 'aria-label': 'Copiar critérios de' }, el('option', { value: '' }, 'Começar do zero'), S.reviews.map(r => el('option', { value: r.id }, r.name))) : null;
+  if (copy) copy.addEventListener('change', async () => {
+    if (!copy.value) return;
+    try { ce.set((await api('/api/reviews/' + copy.value)).criteria); toast('Critérios copiados. Ajuste o que precisar.'); } catch (e) { toast(e.message, true); }
+  });
+  const btn = el('button', { class: 'btn pri', type: 'button', onclick: async () => {
+    btn.disabled = true;
+    try {
+      const r = await api('/api/reviews', { method: 'POST', body: { name: name.value, description: desc.value, screens: scr.checked, criteria: ce.get() } });
+      S.reviews = (await api('/api/reviews')).reviews;
+      toast('Revisão criada.'); go('#/r/' + r.id + '/artigos');
+    } catch (e) { toast(e.message, true); btn.disabled = false; }
+  } }, 'Criar revisão');
+  main.append(
+    el('div', { class: 'pagehead' }, el('div', null, el('h2', null, 'Nova revisão'), el('p', null, 'Você fica como administrador desta revisão e pode incluir outras pessoas depois.'))),
+    el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Sobre a revisão'),
+      el('div', { class: 'stack-form' }, field('Nome', name), field('Descrição', desc, 'Opcional. Aparece na lista de revisões.'),
+        el('label', { class: 'chk', for: 'nscr' }, scr, 'Também vou fazer a triagem (minhas decisões contam no consenso)'))),
+    el('div', { class: 'panel' }, el('div', { class: 'sechead' }, el('h2', { class: 'sec' }, 'Critérios de elegibilidade'), copy ? el('div', { class: 'f' }, el('label', null, 'Copiar de outra revisão'), copy) : null),
+      el('p', { class: 'meta' }, 'O texto curto aparece nos botões da triagem. O texto do protocolo aparece ao passar o mouse e na legenda. Dá para editar depois, em Configuração.'),
+      ce.node),
+    el('div', { class: 'row end' }, el('a', { class: 'btn', href: '#/' }, 'Cancelar'), btn));
+  name.focus();
+}
+
 /* ---------- triagem ---------- */
 function matches(a) {
-  const f = S.f, m = a.mine;
-  if (f.mine === 'none' && m) return false;
-  if (['I', 'E', 'M'].includes(f.mine) && (!m || m.dec !== f.mine)) return false;
-  if (f.code && !(m && m.codes.includes(f.code))) return false;
+  const f = S.f, m = a.mine, ed = editable();
+  if (ed && f.mine === 'none' && m) return false;
+  if (ed && ['I', 'E', 'M'].includes(f.mine) && (!m || m.dec !== f.mine)) return false;
+  if (f.code && !(ed ? m && m.codes.includes(f.code) : Object.values(a.others || {}).some(o => o.codes.includes(f.code)))) return false;
   if (f.queue && !a.queue) return false;
   if (showOthers() && f.status && a.status !== f.status) return false;
   if (f.q) {
-    const hay = (a.title + ' ' + a.art + ' ' + a.journal + ' ' + a.doi + ' ' + a.comments.map(c => c.text).join(' ')).toLowerCase();
+    const hay = (a.title + ' ' + a.art + ' ' + a.journal + ' ' + a.doi + ' ' + a.authors + ' ' + a.abstract + ' ' + a.comments.map(c => c.text).join(' ')).toLowerCase();
     if (!f.q.toLowerCase().split(/\s+/).every(t => hay.includes(t))) return false;
   }
   return true;
@@ -172,36 +412,51 @@ function seg(options, get, set) {
   draw(); return box;
 }
 
+function legend() {
+  return el('details', { class: 'leg' }, el('summary', null, 'Critérios de inclusão e exclusão (legenda dos códigos)'),
+    el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Código', 'Texto curto', 'Protocolo'].map(h => el('th', null, h)))),
+      el('tbody', null, S.rb.criteria.map(c => el('tr', null, el('td', { class: 'nw' }, el('b', null, c.id)), el('td', null, c.short), el('td', null, c.full)))))));
+}
+
 function viewTriage(main) {
-  const f = S.f;
+  if (!S.articles.length) {
+    main.append(el('div', { class: 'empty' }, el('h3', null, 'Esta revisão ainda não tem artigos'),
+      me().canAdmin ? [el('p', null, 'Importe um ou mais arquivos BibTeX exportados das bases de busca.'), el('a', { class: 'btn pri', href: '#/r/' + S.rid + '/artigos' }, 'Importar artigos')]
+        : el('p', null, 'Quando o administrador importar as referências, elas aparecem aqui.')));
+    return;
+  }
+  const f = S.f, ed = editable();
   const hasQueue = S.articles.some(a => a.queue);
-  const leg = el('details', { class: 'leg' }, el('summary', null, 'Critérios de inclusão e exclusão (legenda dos códigos)'),
-    el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Código', 'Rótulo', 'Critério completo'].map(h => el('th', null, h)))),
-      el('tbody', null, S.boot.codes.map(c => el('tr', null, el('td', { class: 'nw' }, el('b', null, c.id)), el('td', null, c.short), el('td', null, c.full)))))));
   const list = el('div', { id: 'list' });
   const count = el('div', { class: 'count' });
   const prog = el('div', { class: 'prog' });
-  const redraw = () => { S.limit = PAGE; renderList(list, count); };
-  const q = el('input', { type: 'search', placeholder: 'título, comentário, código ART…', value: f.q, 'aria-label': 'Buscar' });
+  const redraw = () => { S.limit = PAGE; S.curIdx = 0; S.cur = null; renderList(list, count); };
+  const q = el('input', { type: 'search', placeholder: 'título, autor, resumo, comentário, código ART…', value: f.q, 'aria-label': 'Buscar' });
   let tm; q.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(() => { f.q = q.value.trim(); redraw(); }, 200); });
-  const codeSel = el('select', { 'aria-label': 'Código de motivo' }, el('option', { value: '' }, 'Todos'), S.boot.codes.map(c => el('option', { value: c.id, title: c.full }, c.id + ' · ' + c.short)));
+  const codeSel = el('select', { 'aria-label': 'Código de motivo' }, el('option', { value: '' }, 'Todos'), S.rb.criteria.map(c => el('option', { value: c.id, title: c.full }, c.id + ' · ' + c.short)));
   codeSel.value = f.code; codeSel.addEventListener('change', () => { f.code = codeSel.value; redraw(); });
   const filters = el('div', { class: 'filters' },
-    el('div', { class: 'f' }, el('label', null, 'Busca'), q),
-    el('div', { class: 'f' }, el('label', null, acting() ? 'Decisão de ' + userName(S.targetId) : 'Minha decisão'),
-      seg([['all', 'Todas'], ['none', 'Sem decisão'], ['I', 'Incluir'], ['E', 'Excluir'], ['M', 'Talvez']], () => f.mine, v => { f.mine = v; redraw(); })),
+    el('div', { class: 'f' }, el('label', null, 'Exibição'), seg([['lista', 'Lista'], ['leitura', 'Um por vez']], () => S.mode, v => { S.mode = v; store.set('triagem.modo', v); render(); })),
+    el('div', { class: 'f grow' }, el('label', null, 'Busca'), q),
+    ed ? el('div', { class: 'f' }, el('label', null, acting() || viewing() ? 'Decisão de ' + userName(S.targetId) : 'Minha decisão'),
+      seg([['all', 'Todas'], ['none', 'Sem decisão'], ['I', 'Incluir'], ['E', 'Excluir'], ['M', 'Talvez']], () => f.mine, v => { f.mine = v; redraw(); })) : null,
     el('div', { class: 'f' }, el('label', null, 'Código de motivo'), codeSel));
   if (hasQueue) {
     const cb = el('input', { type: 'checkbox', id: 'cq' }); cb.checked = f.queue;
     cb.addEventListener('change', () => { f.queue = cb.checked; redraw(); });
     filters.append(el('label', { class: 'chk', for: 'cq' }, cb, 'Só fila de desempate'));
   }
-  if (S.user.role === 'admin') {
-    const as = el('select', { 'aria-label': 'Atuar em nome de' }, activeUsers().map(u => el('option', { value: u.id }, u.id === S.user.id ? u.name + ' (eu)' : u.name)));
-    as.value = String(S.targetId);
-    as.addEventListener('change', async () => { S.targetId = Number(as.value); try { await loadArticles(); render(); } catch (e) { toast(e.message, true); } });
-    filters.append(el('div', { class: 'f' }, el('label', null, 'Atuar em nome de'), as));
-    if (!S.boot.published) {
+  if (me().canAdmin && S.rb.screeners.length) {
+    if (!viewing()) {
+      const opts = [];
+      if (!S.rb.screeners.includes(S.user.id)) opts.push([S.user.id, S.user.name + ' (só acompanhar)']);
+      screenerList().forEach(u => opts.push([u.id, u.id === S.user.id ? u.name + ' (eu)' : u.name]));
+      const as = el('select', { 'aria-label': 'Atuar em nome de' }, opts.map(([v, n]) => el('option', { value: v }, n)));
+      as.value = String(S.targetId);
+      as.addEventListener('change', async () => { S.targetId = Number(as.value); try { await loadArticles(); render(); } catch (e) { toast(e.message, true); } });
+      filters.append(el('div', { class: 'f' }, el('label', null, 'Atuar em nome de'), as));
+    }
+    if (!S.rb.review.published && ed) {
       const rv = el('input', { type: 'checkbox', id: 'rv' }); rv.checked = f.reveal;
       rv.addEventListener('change', () => { f.reveal = rv.checked; render(); });
       filters.append(el('label', { class: 'chk', for: 'rv' }, rv, 'Mostrar decisões dos outros'));
@@ -212,22 +467,42 @@ function viewTriage(main) {
     st.value = f.status; st.addEventListener('change', () => { f.status = st.value; redraw(); });
     filters.append(el('div', { class: 'f' }, el('label', null, 'Situação final'), st));
   }
-  filters.append(el('button', { class: 'link', type: 'button', onclick: () => { Object.assign(f, { q: '', mine: 'all', code: '', queue: S.user.tiebreaker, status: '' }); render(); } }, 'Limpar filtros'));
-  main.append(filters, leg, prog, count, list);
+  filters.append(el('button', { class: 'link', type: 'button', onclick: () => { S.f = { ...FILTERS(), queue: me().tiebreaker }; render(); } }, 'Limpar filtros'));
+  S._absNote = el('div');
+  main.append(el('div', { class: 'toolbar' }, filters, prog), S._absNote, legend(), count, list);
+  updAbsNote();
+  S._prog = prog;
   updateProgress(prog);
-  main._prog = prog; S._prog = prog; S._count = count; S._list = list;
   renderList(list, count);
 }
 
+// Contador de artigos sem resumo (só admin). Diminui na hora quando um resumo é buscado pelo botão do artigo.
+// Pode ser dispensado; a escolha fica guardada neste navegador, por revisão.
+const absNoteKey = () => 'absnote-off-' + S.rid;
+function updAbsNote() {
+  const box = S._absNote; if (!box || !box.isConnected) return;
+  const missing = S.articles.filter(a => !a.abstract).length;
+  let off = false; try { off = localStorage.getItem(absNoteKey()) === '1'; } catch { /* */ }
+  const dismiss = el('button', { class: 'x', type: 'button', 'aria-label': 'Dispensar aviso', title: 'Dispensar aviso', onclick: () => {
+    try { localStorage.setItem(absNoteKey(), '1'); } catch { /* */ }
+    put(box, null);
+  } }, '×');
+  put(box, missing && !off && me().canAdmin && !viewing() ? el('p', { class: 'note dismissable' }, el('span', null, el('b', null, plural(missing, 'artigo está', 'artigos estão')), ' sem resumo. Busque pelo DOI no próprio artigo, quando precisar.'), dismiss) : null);
+}
+
 function updateProgress(p = S._prog) {
-  if (!p) return;
-  const n = S.articles.length, d = S.articles.filter(a => a.mine).length;
-  const bar = el('div', { class: 'track' }, el('i'));
-  bar.firstChild.style.width = (n ? d / n * 100 : 0) + '%';
-  p.replaceChildren(el('span', null, (acting() ? userName(S.targetId) + ' decidiu ' : 'Você decidiu ') + d + ' de ' + n + ' artigos'), bar);
+  if (!p || !p.isConnected) return;
+  const n = S.articles.length, ed = editable();
+  const done = ed ? S.articles.filter(a => a.mine).length
+    : S.articles.filter(a => a.status && !['pendente', 'aguardando_revisor', 'aguardando_desempate'].includes(a.status)).length;
+  const who = !ed ? 'Com situação final' : acting() || viewing() ? userName(S.targetId) + ' decidiu' : 'Você decidiu';
+  const pct = n ? done / n * 100 : 0;
+  p.replaceChildren(el('div', { class: 'prog-txt' }, el('span', null, who), el('b', null, done, el('small', null, ' de ' + n)), el('span', { class: 'pct' }, Math.round(pct) + '%')),
+    trace(pct, who + ': ' + done + ' de ' + n + ' artigos'));
 }
 
 function renderList(list, count) {
+  if (S.mode === 'leitura') return renderReader(list, count);
   const rows = S.articles.filter(matches);
   count.textContent = rows.length + ' de ' + S.articles.length + ' artigos';
   list.replaceChildren();
@@ -236,25 +511,121 @@ function renderList(list, count) {
   if (rows.length > S.limit) list.append(el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', onclick: () => { S.limit += PAGE; renderList(list, count); } }, 'Mostrar mais ' + Math.min(PAGE, rows.length - S.limit))));
 }
 
+/* ---------- leitura: um artigo por vez ---------- */
+function readerRows() { return S.articles.filter(matches); }
+function readerGo(delta) {
+  const rows = readerRows(); if (!rows.length) return;
+  const i = rows.findIndex(a => a.id === S.cur);
+  // Se o atual saiu do filtro (ex.: "Sem decisão" depois de decidir), o próximo já ocupa a posição dele.
+  let n = i >= 0 ? i + delta : (delta > 0 ? S.curIdx : S.curIdx - 1);
+  if (n >= rows.length) { toast('Fim da lista.'); n = rows.length - 1; }
+  if (n < 0) n = 0;
+  S.cur = rows[n].id; S.curIdx = n;
+  renderList(S._list, S._count);
+  const top = document.querySelector('.readnav'); if (top) top.scrollIntoView({ block: 'start', behavior: 'instant' });
+}
+function renderReader(list, count) {
+  S._list = list; S._count = count;
+  const rows = readerRows();
+  list.replaceChildren();
+  if (!rows.length) { count.textContent = '0 de ' + S.articles.length + ' artigos'; list.append(el('p', { class: 'count' }, 'Nenhum artigo com esses filtros.')); return; }
+  let i = rows.findIndex(a => a.id === S.cur);
+  if (i < 0) i = Math.min(S.curIdx, rows.length - 1);
+  S.cur = rows[i].id; S.curIdx = i;
+  count.textContent = rows.length + ' de ' + S.articles.length + ' artigos com esses filtros';
+  const nav = (cls) => el('div', { class: 'readnav ' + cls },
+    el('button', { class: 'btn', type: 'button', disabled: i === 0, onclick: () => readerGo(-1) }, 'Anterior'),
+    el('span', { class: 'pos' }, el('b', null, i + 1), ' de ' + rows.length),
+    el('button', { class: 'btn pri', type: 'button', onclick: () => readerGo(1) }, 'Próximo'));
+  const card = buildCard(rows[i]); card.classList.add('reading');
+  list.append(nav('top'), card, nav('bottom'),
+    el('p', { class: 'keys' }, canWrite() ? 'Atalhos: I incluir, E excluir, T talvez, setas para os lados navegam.' : 'Atalhos: setas para os lados navegam.'));
+}
+document.addEventListener('keydown', (e) => {
+  if (S.mode !== 'leitura' || S.view !== 'triagem' || !S.rb || !S.cur) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || $('#dlg').open) return;
+  if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
+  const a = S.articles.find(x => x.id === S.cur);
+  const k = e.key.toLowerCase();
+  if (k === 'arrowright' || k === 'j') { e.preventDefault(); readerGo(1); }
+  else if (k === 'arrowleft' || k === 'k') { e.preventDefault(); readerGo(-1); }
+  else if (a && canWrite() && document.getElementById('a' + a.id) && ({ i: 'I', e: 'E', t: 'M' })[k]) { e.preventDefault(); chooseDec(a, ({ i: 'I', e: 'E', t: 'M' })[k]); }
+});
+
+// Destaca os termos da busca no texto, sem HTML: devolve nós de texto e <mark>.
+function hl(text) {
+  const terms = S.f.q ? S.f.q.toLowerCase().split(/\s+/).filter(t => t.length > 1) : [];
+  if (!terms.length || !text) return text;
+  const re = new RegExp('(' + terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+  return text.split(re).map((part, j) => (j % 2 ? el('mark', null, part) : part));
+}
+
 function buildCard(a) { const c = el('article', { class: 'card', id: 'a' + a.id }); fillCard(c, a); return c; }
 function refreshCard(a) { const c = document.getElementById('a' + a.id); if (c) fillCard(c, a); }
 
+const STATUS_DEC = { incluido_consenso: 'I', incluido_desempate: 'I', excluido_consenso: 'E', excluido_desempate: 'E', duvida_consenso: 'M', talvez_desempate: 'M' };
+function othersBox(a, exclude) {
+  return el('div', { class: 'others' }, screenerList().filter(u => u.id !== exclude).map(u => {
+    const o = (a.others || {})[u.id];
+    return el('div', { class: 'oth' + (o ? ' ' + o.dec : '') }, el('div', { class: 'who' }, u.name),
+      o ? [el('span', { class: 'dec ' + o.dec }, DEC_PAST[o.dec]), o.codes.length ? el('div', { class: 'meta' }, o.codes.join(', ')) : null] : el('span', { class: 'meta' }, 'Sem decisão'));
+  }));
+}
+// Busca o resumo de um artigo só, sob demanda (admin). Respeita os mesmos limites das bases.
+async function fetchOneAbstract(a, btn) {
+  btn.disabled = true; btn.textContent = 'Buscando…';
+  try {
+    const r = await api('/api/articles/' + a.id + '/abstract/fetch', { method: 'POST', body: {} });
+    if (r.authors) a.authors = r.authors;
+    if (r.found) { a.abstract = r.abstract; toast('Resumo encontrado' + (r.source ? ' no ' + r.source : '') + '.'); }
+    else { a._absTried = true; toast('Nenhuma base tem o resumo deste artigo' + (r.errors && r.errors.length ? ' (algumas não responderam; tente mais tarde)' : '') + '. Ele pode vir de um .bib.', false, 5000); }
+    refreshCard(a); updAbsNote();
+  } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'Buscar resumo pelo DOI'; }
+}
+function missingAbs(a) {
+  const admin = me().canAdmin && !viewing();
+  if (!admin) return S.mode === 'leitura' ? el('div', { class: 'abs none' }, 'Resumo não disponível para este artigo.') : null;
+  let act;
+  if (!a.doi) act = el('span', null, 'Sem DOI: o resumo só pode vir de um .bib.');
+  else if (a._absTried) act = el('span', null, 'Não encontrado nas bases. Pode vir de um .bib.');
+  else { const b = el('button', { class: 'btn sm', type: 'button' }, 'Buscar resumo pelo DOI'); b.addEventListener('click', () => fetchOneAbstract(a, b)); act = b; }
+  return el('div', { class: 'abs none' }, el('span', null, 'Sem resumo.'), act);
+}
+function abstractEl(a) {
+  if (!a.abstract) return missingAbs(a);
+  if (S.mode === 'leitura') return el('div', { class: 'abs full' }, hl(a.abstract));
+  const box = el('div', { class: 'abs clamp' }, hl(a.abstract));
+  const btn = el('button', { class: 'link sm', type: 'button', onclick: () => { const c = box.classList.toggle('clamp'); btn.textContent = c ? 'Ler resumo completo' : 'Recolher resumo'; } }, 'Ler resumo completo');
+  return [box, a.abstract.length > 320 ? btn : null];
+}
 function fillCard(card, a) {
-  const draft = a._draft || '';
-  card.className = 'card ' + (a.mine ? a.mine.dec : '');
   const url = safeUrl(a.url), sch = safeUrl(a.scholar);
-  const head = el('h3', null, a.title, a.queue ? el('span', { class: 'tag q' }, 'desempate') : null);
-  const meta = el('div', { class: 'meta' }, [a.journal, a.year, a.source].filter(Boolean).join(' · ') + ' · ' + a.art, ' · ',
-    url ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir artigo ↗') : null, url ? ' · ' : null,
-    sch ? el('a', { class: 'g', href: sch, target: '_blank', rel: 'noopener noreferrer' }, 'buscar título') : null);
-  const m = a.mine;
-  const decbar = el('div', { class: 'decbar', role: 'group', 'aria-label': 'Decisão' },
-    ['I', 'E', 'M'].map(d => el('button', { type: 'button', class: d, 'aria-pressed': String(!!m && m.dec === d), onclick: () => chooseDec(a, d) }, DEC[d])),
-    el('button', { type: 'button', class: 'U', title: 'Remove a decisão (volta a indefinido)', onclick: () => chooseDec(a, null) }, 'Limpar'));
-  const chips = (kind, label) => el('div', { class: 'codes' }, el('span', { class: 'grp' }, label),
-    S.boot.codes.filter(c => c.kind === kind).map(c => el('button', { type: 'button', class: 'chip ' + kind, title: c.id + ' · ' + c.full, 'aria-pressed': String(!!m && m.codes.includes(c.id)), onclick: () => toggleCode(a, c.id) }, c.id + ' ' + c.short)));
-  const parts = [head, meta, decbar];
-  if (!m) parts.push(el('div', { class: 'meta' }, 'Escolha uma decisão para marcar os motivos.'));
+  const auth = a.authors ? a.authors.split('; ') : [];
+  const head = el('h3', null, hl(a.title), a.queue ? el('span', { class: 'tag q' }, 'desempate') : null);
+  const meta = el('div', { class: 'meta' }, el('span', { class: 'art' }, a.art),
+    auth.length ? el('span', null, auth.slice(0, 3).join('; ') + (auth.length > 3 ? ' et al.' : '')) : null,
+    [a.journal, a.year].filter(Boolean).map(x => el('span', null, x)),
+    url ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir artigo') : null,
+    sch ? el('a', { class: 'g', href: sch, target: '_blank', rel: 'noopener noreferrer' }, 'Buscar título') : null);
+  const tail = [...a.comments.map(c => commentEl(a, c))];
+  if (me().canComment && !viewing() && (editable() || !acting())) tail.push(commentBox(a));
+  if (!editable()) {
+    card.className = 'card ' + (STATUS_DEC[a.status] || '') + (S.mode === 'leitura' ? ' reading' : '');
+    const ob = othersBox(a, null);
+    put(card, head, meta, abstractEl(a), ob.childElementCount ? ob : null,
+      a.status ? el('div', { class: 'final' }, 'Situação: ', el('b', null, STATUS[a.status] || a.status)) : null, tail);
+    return;
+  }
+  card.className = 'card ' + (a.mine ? a.mine.dec : '') + (S.mode === 'leitura' ? ' reading' : '');
+  const m = a.mine, ro = viewing();
+  const decbar = el('div', { class: 'decbar' + (ro ? ' ro' : ''), role: 'group', 'aria-label': 'Decisão' },
+    ['I', 'E', 'M'].map(d => el('button', { type: 'button', class: d, disabled: ro, 'aria-pressed': String(!!m && m.dec === d), onclick: () => chooseDec(a, d) }, DEC[d])),
+    ro ? null : el('button', { type: 'button', class: 'U', title: 'Remove a decisão (volta a indefinido)', onclick: () => chooseDec(a, null) }, 'Limpar'));
+  const chips = (kind, label) => el('div', { class: 'codes' + (ro ? ' ro' : '') }, el('span', { class: 'grp' }, label),
+    S.rb.criteria.filter(c => c.kind === kind && (!ro || (m && m.codes.includes(c.id)))).map(c => el('button', { type: 'button', class: 'chip ' + kind, disabled: ro, title: c.id + ' · ' + (c.full || c.short), 'aria-pressed': String(!!m && m.codes.includes(c.id)), onclick: () => toggleCode(a, c.id) }, c.id + ' ' + c.short)));
+  const parts = [head, meta, abstractEl(a), decbar];
+  if (ro) { if (m) ['I', 'E'].filter(k => m.codes.some(c => c[0] === k)).forEach(k => parts.push(chips(k, k === 'I' ? 'Inclusão' : 'Exclusão'))); }
+  else if (!m) parts.push(el('div', { class: 'meta' }, 'Escolha uma decisão para marcar os motivos.'));
   else if (m.dec === 'M') parts.push(chips('I', 'Inclusão'), chips('E', 'Exclusão'));
   else {
     const main = m.dec, other = main === 'I' ? 'E' : 'I';
@@ -262,16 +633,12 @@ function fillCard(card, a) {
     const hasOther = m.codes.some(c => c[0] === other);
     parts.push(el('details', { class: 'leg', open: hasOther }, el('summary', null, 'Códigos de ' + (other === 'I' ? 'inclusão' : 'exclusão')), chips(other, other === 'I' ? 'Inclusão' : 'Exclusão')));
   }
-  if (showOthers() && a.others !== undefined) {
-    const oth = el('div', { class: 'others' }, activeUsers().filter(u => u.id !== S.targetId).map(u => {
-      const o = a.others[u.id];
-      return el('div', { class: 'oth' }, el('div', { class: 'who' }, u.name), o ? [el('span', { class: 'dec ' + o.dec }, DEC_PAST[o.dec]), o.codes.length ? el('div', { class: 'meta' }, o.codes.join(', ')) : null] : el('span', { class: 'meta' }, '—'));
-    }));
-    parts.push(oth, el('div', { class: 'final' }, 'Situação: ', el('b', null, STATUS[a.status] || a.status)));
-  }
-  parts.push(...a.comments.map(c => commentEl(a, c)));
+  if (showOthers() && a.others !== undefined) parts.push(othersBox(a, S.targetId), el('div', { class: 'final' }, 'Situação: ', el('b', null, STATUS[a.status] || a.status)));
+  put(card, parts, tail);
+}
+function commentBox(a) {
   const ta = el('textarea', { class: 'nc', placeholder: acting() ? 'Comentário em nome de ' + userName(S.targetId) + '…' : 'Escreva um comentário…', maxlength: '4000', 'aria-label': 'Novo comentário' });
-  ta.value = draft; ta.addEventListener('input', () => { a._draft = ta.value; });
+  ta.value = a._draft || ''; ta.addEventListener('input', () => { a._draft = ta.value; });
   const send = async () => {
     const text = ta.value.trim(); if (!text) return;
     btn.disabled = true;
@@ -282,20 +649,19 @@ function fillCard(card, a) {
   };
   ta.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') send(); });
   const btn = el('button', { class: 'btn sm', type: 'button', onclick: send }, 'Comentar');
-  parts.push(el('div', { class: 'addc' }, ta, btn));
-  card.replaceChildren(...parts);
+  return el('div', { class: 'addc' }, ta, btn);
 }
 
 function commentEl(a, c) {
-  const mine = c.user_id === S.user.id || S.user.role === 'admin';
+  const mine = !viewing() && me().role !== 'viewer' && (c.user_id === S.user.id || me().canAdmin);
   const txt = el('div', { class: 'txt' }, c.text);
-  const box = el('div', { class: 'cm' }, el('div', { class: 'who' }, c.user + ' · ' + fmt(c.created_at) + (c.edited_at ? ' · editado' : ''),
+  const box = el('div', { class: 'cm' }, el('div', { class: 'who' }, el('b', null, c.user), el('time', null, fmt(c.created_at)), c.edited_at ? el('span', null, 'editado') : null,
     mine ? el('span', { class: 'act' },
-      el('button', { type: 'button', onclick: () => editComment(a, c, box, txt) }, 'editar'),
-      el('button', { type: 'button', onclick: () => delComment(a, c) }, 'remover')) : null), txt);
+      el('button', { type: 'button', onclick: () => editComment(a, c, txt) }, 'Editar'),
+      el('button', { type: 'button', onclick: () => delComment(a, c) }, 'Remover')) : null), txt);
   return box;
 }
-function editComment(a, c, box, txt) {
+function editComment(a, c, txt) {
   const ta = el('textarea', { maxlength: '4000' }); ta.value = c.text;
   const save = el('button', { class: 'btn pri sm', type: 'button', onclick: async () => {
     try { const r = await api('/api/comments/' + c.id, { method: 'PUT', body: { text: ta.value } }); c.text = ta.value.trim(); if (r.changed) c.edited_at = r.edited_at; refreshCard(a); toast('Comentário atualizado.'); }
@@ -323,6 +689,7 @@ function toggleCode(a, id) {
   saveDecision(a, a.mine.dec, [...s]);
 }
 function saveDecision(a, dec, codes) {
+  if (viewing()) return;
   const prev = a.mine;
   a.mine = dec ? { dec, codes } : null;
   refreshCard(a); updateProgress();
@@ -337,8 +704,8 @@ function saveDecision(a, dec, codes) {
 
 /* ---------- resumo ---------- */
 function viewResumo(main) {
-  const users = activeUsers();
-  const dec = (a) => { const m = { ...(a.others || {}) }; Object.keys(m).forEach(k => { m[k] = m[k].dec; }); if (a.mine) m[S.targetId] = a.mine.dec; return m; };
+  const users = screenerList();
+  const dec = (a) => { const m = { ...(a.others || {}) }; Object.keys(m).forEach(k => { m[k] = m[k].dec; }); if (a.mine && editable()) m[S.targetId] = a.mine.dec; return m; };
   const n = S.articles.length;
   const cnt = {}; S.articles.forEach(a => { cnt[a.status] = (cnt[a.status] || 0) + 1; });
   const sum = (...k) => k.reduce((s, x) => s + (cnt[x] || 0), 0);
@@ -350,16 +717,16 @@ function viewResumo(main) {
     const U = n - c.I - c.E - c.M;
     const stack = el('div', { class: 'stack' });
     [['I', c.I, 'Incluiu'], ['E', c.E, 'Excluiu'], ['M', c.M, 'Talvez'], ['U', U, 'Sem decisão']].forEach(([k, v, nm]) => {
-      if (!v) return; const i = el('i', { class: k, title: u.name + ' · ' + nm + ': ' + v }, el('span', null, v)); i.style.flex = v; stack.append(i);
+      if (!v) return; const i = el('i', { class: k, title: u.name + ': ' + nm + ' ' + v }, v / n >= 0.05 ? el('span', null, v) : null); i.style.flex = v; stack.append(i);
     });
     bars.append(el('div', { class: 'brow' }, el('span', null, u.name), stack));
   });
   const rows = Object.entries(STATUS).filter(([k]) => cnt[k]).map(([k, nm]) => el('tr', null, el('td', null, nm), el('td', { class: 'nw' }, cnt[k])));
   main.append(
+    el('div', { class: 'kpis' }, kp.map(([v, t], i) => el('div', { class: 'kpi k' + i }, el('b', null, v), el('span', null, t)))),
     el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Situação final'),
-      el('div', { class: 'kpis' }, kp.map(([v, t]) => el('div', { class: 'kpi' }, el('b', null, v), el('span', null, t)))),
-      el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, el('th', null, 'Situação'), el('th', null, 'Artigos'))), el('tbody', null, rows)))),
-    el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Decisões por revisor'), bars,
+      rows.length ? el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, el('th', null, 'Situação'), el('th', null, 'Artigos'))), el('tbody', null, rows))) : el('p', { class: 'meta' }, 'Ainda não há artigos.')),
+    el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Decisões por revisor'), users.length ? bars : el('p', { class: 'meta' }, 'Ninguém faz triagem nesta revisão ainda.'),
       el('div', { class: 'legend' }, [['I', 'Incluiu'], ['E', 'Excluiu'], ['M', 'Talvez'], ['U', 'Sem decisão']].map(([k, t]) => el('span', null, el('s', { class: k }), t)))));
 }
 
@@ -370,19 +737,29 @@ function describe(r) {
     case 'decisao': {
       const t = [lab(d.de) + ' → ' + lab(d.para)];
       if (JSON.stringify(d.codigos_de) !== JSON.stringify(d.codigos_para)) t.push('códigos: ' + cs(d.codigos_de) + ' → ' + cs(d.codigos_para));
-      return t.join(' · ');
+      return t.join('; ');
     }
     case 'importacao':
       if (d.campo === 'carga') return 'Carga inicial: ' + d.artigos + ' artigos (' + d.origem + ')';
+      if (d.campo === 'resumos') return 'Resumos importados: ' + d.artigos + ' artigos (' + d.origem + ')';
       if (d.campo === 'comentario') return 'Comentário importado: ' + d.texto;
-      return 'Importado: ' + lab(d.para) + (d.codigos && d.codigos.length ? ' · códigos: ' + d.codigos.join(', ') : '');
+      return 'Importado: ' + lab(d.para) + (d.codigos && d.codigos.length ? '; códigos: ' + d.codigos.join(', ') : '');
+    case 'importacao_bib': return (d.arquivos || []).join(', ') + ': ' + d.importados + ' importados, ' + d.ignorados + ' ignorados como duplicados' + (d.com_resumo_no_bib != null ? ', ' + d.com_resumo_no_bib + ' com resumo no .bib' : '') + (d.resumos_completados ? ', ' + d.resumos_completados + ' resumos completados' : '');
+    case 'resumo_buscado': return 'Encontrado' + (d.fonte ? ' no ' + d.fonte : '');
+    case 'resumos_buscados': return d.encontrados + ' de ' + d.procurados + ' encontrados' + (d.fontes && Object.keys(d.fontes).length ? ' (' + Object.entries(d.fontes).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '') + (d.erros && d.erros.length ? '; falhas: ' + d.erros.join('; ') : '');
+    case 'duplicado_marcado': return d.duplicado + ' é duplicado de ' + d.mantido;
+    case 'duplicado_desfeito': return d.artigo + ' voltou para a triagem';
+    case 'nao_duplicado': return cs(d.artigos);
     case 'comentario_criado': case 'comentario_removido': return d.texto;
     case 'comentario_editado': return d.de + ' → ' + d.para;
-    case 'login': return 'IP ' + d.ip;
-    case 'login_falhou': return 'Usuário "' + d.usuario + '" · IP ' + d.ip;
-    case 'usuario_criado': return d.usuario + ' (' + d.nome + ') · ' + d.papel + (d.desempate ? ' · desempate' : '');
-    case 'usuario_alterado': return d.usuario + ': ' + Object.entries(d.mudancas || {}).map(([k, v]) => k + ' ' + v.de + ' → ' + v.para).join('; ');
-    case 'senha_redefinida': return 'Usuário ' + d.usuario;
+    case 'revisao_criada': return d.nome + (d.criterios && d.criterios.length ? ' (critérios ' + d.criterios.join(', ') + ')' : '');
+    case 'revisao_alterada': return d.nome_de !== d.nome_para ? d.nome_de + ' → ' + d.nome_para : 'Descrição alterada';
+    case 'criterios_alterados': return ['incluidos', 'editados', 'removidos'].filter(k => d[k] && d[k].length).map(k => k + ': ' + d[k].join(', ')).join('; ');
+    case 'membro_adicionado': return d.usuario + ' como ' + (ROLE[d.papel] || d.papel).toLowerCase() + (d.desempate ? ' de desempate' : '');
+    case 'membro_alterado': return d.usuario + ': ' + Object.entries(d.mudancas || {}).map(([k, v]) => k + ' ' + v.de + ' → ' + v.para).join('; ');
+    case 'membro_removido': return d.usuario;
+    case 'usuario_criado': return d.usuario + ' (' + d.nome + ')';
+    case 'revisao_excluida': return d.nome + ': ' + d.artigos + ' artigos, ' + d.decisoes + ' decisões';
     case 'publicacao': return 'Decisões e comentários liberados para todos os revisores';
     case 'despublicacao': return 'Cada revisor volta a ver apenas o que escolheu';
     default: return '';
@@ -391,7 +768,7 @@ function describe(r) {
 async function loadLog(reset) {
   const L = S.log, p = new URLSearchParams({ limit: '100', offset: reset ? '0' : String(L.rows.length) });
   for (const [k, v] of Object.entries(L.f)) if (v) p.set(k, v);
-  const r = await api('/api/log?' + p);
+  const r = await api(R('/log?') + p);
   L.rows = reset ? r.rows : L.rows.concat(r.rows); L.total = r.total;
 }
 function viewLog(main) {
@@ -403,88 +780,308 @@ function viewLog(main) {
       el('td', { class: 'nw' }, fmt(r.ts)),
       el('td', null, r.actor || 'Sistema', r.behalf ? el('div', { class: 'meta' }, 'em nome de ' + r.behalf) : null),
       el('td', null, ACTION[r.action] || r.action),
-      el('td', null, r.art ? el('a', { href: '#triagem', onclick: (e) => { e.preventDefault(); S.f.q = r.art; S.f.mine = 'all'; S.f.code = ''; S.f.queue = false; S.f.status = ''; go('triagem'); } }, r.art) : '—',
+      el('td', null, r.art ? el('a', { href: '#/r/' + S.rid + '/triagem', onclick: (e) => { e.preventDefault(); S.f = { ...FILTERS(), q: r.art }; go('#/r/' + S.rid + '/triagem'); } }, r.art) : '—',
         r.title ? el('div', { class: 'meta' }, r.title.length > 90 ? r.title.slice(0, 90) + '…' : r.title) : null),
       el('td', null, describe(r)))));
-    more.replaceChildren(L.rows.length < L.total ? el('button', { class: 'btn', type: 'button', onclick: async () => { try { await loadLog(false); draw(); } catch (e) { toast(e.message, true); } } }, 'Carregar mais') : null);
+    put(more, L.rows.length < L.total ? el('button', { class: 'btn', type: 'button', onclick: async () => { try { await loadLog(false); draw(); } catch (e) { toast(e.message, true); } } }, 'Carregar mais') : null);
   };
   const reload = async () => { try { await loadLog(true); draw(); } catch (e) { toast(e.message, true); } };
-  const us = el('select', { 'aria-label': 'Usuário' }, el('option', { value: '' }, 'Todos'), S.boot.users.map(u => el('option', { value: u.id }, u.name)));
+  const us = el('select', { 'aria-label': 'Pessoa' }, el('option', { value: '' }, 'Todas'), S.rb.members.map(u => el('option', { value: u.id }, u.name)));
   us.value = L.f.user; us.addEventListener('change', () => { L.f.user = us.value; reload(); });
-  const acts = S.user.role === 'admin' ? Object.keys(ACTION) : ['decisao', 'comentario_criado', 'comentario_editado', 'comentario_removido', 'importacao'];
+  const acts = me().canAdmin ? Object.keys(ACTION) : PUBLIC_ACTIONS;
   const as = el('select', { 'aria-label': 'Ação' }, el('option', { value: '' }, 'Todas'), acts.map(k => el('option', { value: k }, ACTION[k])));
   as.value = L.f.action; as.addEventListener('change', () => { L.f.action = as.value; reload(); });
   const q = el('input', { type: 'search', placeholder: 'artigo, código ART, texto…', value: L.f.q, 'aria-label': 'Buscar no log' });
   let tm; q.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(() => { L.f.q = q.value.trim(); reload(); }, 250); });
+  const note = me().canAdmin ? 'Você vê todos os registros desta revisão.' : (S.rb.review.published || me().role === 'viewer' ? 'Registros de decisões e comentários de todos os revisores.' : 'Aqui aparecem só as suas alterações e as importações em seu nome.');
   main.append(
-    el('div', { class: 'filters' }, el('div', { class: 'f' }, el('label', null, 'Busca'), q), el('div', { class: 'f' }, el('label', null, 'Usuário'), us), el('div', { class: 'f' }, el('label', null, 'Ação'), as)),
-    el('p', { class: 'meta' }, S.user.role === 'admin' ? 'Você vê todos os registros, inclusive acessos.' : (S.boot.published ? 'Registros de decisões e comentários de todos os revisores.' : 'Aqui aparecem só as suas alterações e as importações em seu nome.')),
-    count, el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Data/hora', 'Quem', 'Ação', 'Artigo', 'Detalhe'].map(h => el('th', null, h)))), tbody)), more);
+    el('div', { class: 'toolbar' }, el('div', { class: 'filters' }, el('div', { class: 'f grow' }, el('label', null, 'Busca'), q), el('div', { class: 'f' }, el('label', null, 'Pessoa'), us), el('div', { class: 'f' }, el('label', null, 'Ação'), as))),
+    el('p', { class: 'meta' }, note),
+    count, el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Data e hora', 'Quem', 'Ação', 'Artigo', 'Detalhe'].map(h => el('th', null, h)))), tbody)), more);
   reload();
 }
 
-/* ---------- administração ---------- */
-async function viewAdmin(main) {
-  let data;
-  try { data = await api('/api/admin/users'); } catch (e) { main.append(el('p', null, e.message)); return; }
+/* ---------- artigos: importação e duplicados ---------- */
+function viewArticles(main) {
+  const impBox = el('div');
+  const dupBox = el('div');
+  const histBox = el('div');
+  const absBox = el('div', { class: 'panel' });
+  const input = el('input', { type: 'file', id: 'bibf', multiple: true, accept: '.bib,.bibtex,text/x-bibtex,text/plain', class: 'file' });
+  const pick = el('label', { class: 'drop', for: 'bibf' }, input,
+    el('b', null, 'Escolher arquivos .bib'), el('span', null, 'Um ou vários de uma vez (Scopus, Web of Science, PubMed via Zotero, IEEE…)'));
+  const chosen = el('div', { class: 'meta' });
+  input.addEventListener('change', () => { chosen.textContent = input.files.length ? [...input.files].map(f => f.name).join(', ') : ''; analyze.disabled = !input.files.length; impBox.replaceChildren(); });
+  const analyze = el('button', { class: 'btn pri', type: 'button', disabled: true, onclick: async () => {
+    analyze.disabled = true; analyze.textContent = 'Analisando…';
+    try {
+      const files = await Promise.all([...input.files].map(async f => ({ name: f.name, text: await f.text() })));
+      const p = await api(R('/import/preview'), { method: 'POST', body: { files } });
+      renderPreview(impBox, files, p);
+    } catch (e) { toast(e.message, true); }
+    analyze.disabled = false; analyze.textContent = 'Analisar arquivos';
+  } }, 'Analisar arquivos');
+  main.append(
+    el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Importar referências'),
+      el('p', { class: 'meta' }, 'Antes de importar, o sistema compara cada referência com as que já estão na revisão e com as dos outros arquivos enviados, pelo título, pelo início do resumo e pelo DOI. Você decide o que entra.'),
+      pick, chosen, el('div', { class: 'row' }, analyze), impBox),
+    absBox,
+    el('div', { class: 'panel' }, el('div', { class: 'sechead' }, el('h2', { class: 'sec' }, 'Duplicados na revisão'),
+      el('button', { class: 'btn', type: 'button', onclick: () => loadDups(dupBox) }, 'Procurar duplicados')),
+      el('p', { class: 'meta' }, 'Procura artigos repetidos entre os que já estão na triagem. O duplicado sai da triagem, mas continua guardado e pode ser restaurado.'),
+      dupBox),
+    el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Importações anteriores'), histBox));
+  loadDups(dupBox, true);
+  loadHistory(histBox);
+  drawAbstracts(absBox);
+}
+
+function renderPreview(box, files, p) {
+  const skip = new Set(p.entries.filter(e => e.dup).map(e => e.i));
+  const dups = p.entries.filter(e => e.dup), fresh = p.entries.filter(e => !e.dup);
+  const ex = dups.filter(e => e.dup.kind === 'existing').length, bt = dups.length - ex;
+  const fills = dups.filter(e => e.dup.fills).length;
+  const go = el('button', { class: 'btn pri', type: 'button' });
+  // O resumo vem do próprio .bib; só as referências sem resumo (e com DOI) vão para a busca pelo DOI.
+  const fetchCb = el('input', { type: 'checkbox', id: 'fetchmiss' }); fetchCb.checked = false;
+  const absInfo = el('div', { class: 'absopt' });
+  const upd = () => {
+    const n = p.total - skip.size; go.textContent = n ? 'Importar ' + plural(n, 'referência', 'referências') : 'Nada para importar'; go.disabled = !n;
+    const chosen = p.entries.filter(e => !skip.has(e.i));
+    const noAbs = chosen.filter(e => !e.abstract), withDoi = noAbs.filter(e => e.doi).length;
+    put(absInfo, el('p', null, el('b', null, plural(chosen.length - noAbs.length, 'referência traz', 'referências trazem')), ' o resumo no próprio .bib' +
+        (noAbs.length ? '; ' + plural(noAbs.length, 'vem', 'vêm') + ' sem' + (withDoi < noAbs.length ? ' (' + (noAbs.length - withDoi) + ' sem DOI, que só um outro .bib completa)' : '') + '.' : '.')),
+      withDoi ? el('label', { class: 'chk', for: 'fetchmiss' }, fetchCb, 'Depois de importar, buscar pelo DOI só ' + (withDoi === 1 ? 'o resumo que falta' : 'os ' + withDoi + ' resumos que faltam') + ' (' + dur(absEta(withDoi)) + ', em segundo plano)') : null);
+  };
+  const row = (e) => {
+    const cb = el('input', { type: 'checkbox', 'aria-label': 'Importar' }); cb.checked = !skip.has(e.i);
+    cb.addEventListener('change', () => { cb.checked ? skip.delete(e.i) : skip.add(e.i); upd(); });
+    return el('label', { class: 'irow' + (e.dup ? ' dup' : '') }, cb,
+      el('div', null, el('div', { class: 'it' }, e.title),
+        el('div', { class: 'meta' }, [e.authors, e.journal, e.year, e.file].filter(Boolean).join('; ')),
+        e.dup ? el('div', { class: 'why' }, e.dup.kind === 'existing' ? 'Já está na revisão como ' + e.dup.ref + ': ' : 'Repete outra referência enviada (' + e.dup.file + '): ', el('i', null, e.dup.title), el('span', { class: 'reason' }, e.dup.reason)) : null,
+        e.dup && e.dup.fills ? el('div', { class: 'fills' }, 'Se não for importada, o resumo dela completa o de ' + e.dup.ref + ', que está sem resumo.') : null));
+  };
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    try {
+      const r = await api(R('/import'), { method: 'POST', body: { files, skip: [...skip], fetchMissing: fetchCb.checked } });
+      toast(plural(r.added, 'artigo importado', 'artigos importados') + ', ' + r.withAbstract + ' com resumo do .bib' + (r.completed ? ', ' + plural(r.completed, 'resumo completado', 'resumos completados') : '') +
+        (r.queued ? '. Buscando ' + plural(r.queued, 'resumo', 'resumos') + ' pelo DOI (' + dur(r.eta) + ').' : '.'), false, r.queued ? 6000 : 2500);
+      await reloadReview(); render();
+    } catch (e) { toast(e.message, true); upd(); }
+  });
+  upd();
+  box.replaceChildren(el('div', { class: 'preview' },
+    el('div', { class: 'sumrow' },
+      el('div', null, el('b', null, p.total), el('span', null, 'referências lidas')),
+      el('div', { class: 'ok' }, el('b', null, fresh.length), el('span', null, 'novas')),
+      el('div', { class: 'warn' }, el('b', null, ex), el('span', null, 'já na revisão')),
+      el('div', { class: 'warn' }, el('b', null, bt), el('span', null, 'repetidas entre arquivos')),
+      fills ? el('div', { class: 'ok' }, el('b', null, fills), el('span', null, 'completam resumos')) : null,
+      p.skipped ? el('div', null, el('b', null, p.skipped), el('span', null, 'sem título, ignoradas')) : null),
+    dups.length ? el('div', null, el('h3', null, 'Possíveis duplicados'), el('p', { class: 'meta' }, 'Desmarcados: não serão importados. Marque os que forem artigos diferentes.'), el('div', { class: 'ilist' }, dups.map(row))) : null,
+    fresh.length ? el('details', { open: fresh.length <= 30 }, el('summary', null, 'Referências novas (' + fresh.length + ')'), el('div', { class: 'ilist' }, fresh.map(row))) : null,
+    absInfo, el('div', { class: 'row' }, go)));
+}
+
+let absPoll;
+async function drawAbstracts(box) {
+  clearTimeout(absPoll);
+  let d;
+  try { d = await api(R('/abstracts')); } catch (e) { put(box, el('p', { class: 'err' }, e.message)); return; }
+  const j = d.job;
+  const have = d.total - d.missing;
+  let runLine = null;
+  if (j && j.running) {
+    const end = new Date(new Date(j.started_at).getTime() + j.eta * 1000);
+    runLine = el('p', { class: 'running' }, 'Buscando' + (j.origin === 'importacao' ? ' os resumos que faltaram na importação' : '') + (j.phase ? ', agora no ' + j.phase : '') + '. ',
+      el('b', null, plural(j.found, 'resumo encontrado', 'resumos encontrados')), ' de ' + j.total + ' procurados. Começou às ' + hhmm(new Date(j.started_at)) +
+      (end > new Date() ? '; termina até ' + hhmm(end) + '.' : '; está quase no fim.'));
+  }
+  put(box, el('h2', { class: 'sec' }, 'Resumos'),
+    el('p', { class: 'meta' }, 'Para buscar o resumo de um artigo pelo DOI (no OpenAlex, no PubMed, no Semantic Scholar e no Crossref), use o botão no próprio artigo, na triagem. Outra forma é reimportar um .bib com resumos: as referências que já estão na revisão completam o que falta.'),
+    el('div', { class: 'prog' }, el('div', { class: 'prog-txt' }, el('span', null, 'Com resumo'), el('b', null, have, el('small', null, ' de ' + d.total))), trace(d.total ? have / d.total * 100 : 0, 'Artigos com resumo')),
+    el('p', null, d.missing ? [el('b', null, plural(d.missing, 'artigo sem resumo', 'artigos sem resumo')), ', ' + (d.withDoi === d.missing ? 'todos com DOI.' : d.withDoi + ' com DOI. Os sem DOI só podem ser completados por .bib.')] : 'Todos os artigos têm resumo.'),
+    runLine,
+    j && !j.running ? el('p', { class: 'meta' }, 'Última busca (' + fmt(j.finished_at) + '): ' + j.found + ' de ' + j.total + ' encontrados' +
+      (Object.keys(j.stats).length ? ' (' + Object.entries(j.stats).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '') + '.' + (j.errors.length ? ' Falhas: ' + j.errors.join('; ') + '.' : '')) : null);
+  if (j && j.running) absPoll = setTimeout(async () => {
+    if (!box.isConnected) return;
+    drawAbstracts(box);
+  }, 2000);
+  else if (j && j.finished_at && box._wasRunning) { toast(plural(j.found, 'resumo encontrado', 'resumos encontrados') + '.'); try { await reloadReview(); } catch { /* */ } }
+  box._wasRunning = !!(j && j.running);
+}
+
+async function loadDups(box, quiet) {
+  if (!quiet) box.replaceChildren(el('p', { class: 'meta' }, 'Procurando…'));
+  let d;
+  try { d = await api(R('/duplicates')); } catch (e) { box.replaceChildren(el('p', { class: 'err' }, e.message)); return; }
+  const act = async (body, msg) => { try { await api(R('/duplicates'), { method: 'POST', body }); toast(msg); await reloadReview(); loadDups(box); } catch (e) { toast(e.message, true); } };
+  const groups = d.groups.map(g => el('div', { class: 'dupgrp' },
+    el('div', { class: 'dupwhy' }, g.reasons.map(r => el('span', { class: 'reason' }, r))),
+    el('div', { class: 'dupcols' }, g.articles.map(a => el('div', { class: 'dupa' },
+      el('div', { class: 'meta' }, el('span', { class: 'art' }, a.art), [a.year, a.journal, a.source].filter(Boolean).join('; ')),
+      el('div', { class: 'it' }, a.title),
+      a.authors ? el('div', { class: 'meta' }, a.authors.split('; ').slice(0, 3).join('; ')) : null,
+      a.doi ? el('div', { class: 'meta' }, 'DOI ' + a.doi) : null,
+      a.abstract ? el('div', { class: 'abs clamp' }, a.abstract) : el('div', { class: 'meta' }, 'Sem resumo'),
+      el('div', { class: 'meta' }, plural(a.decisions, 'decisão', 'decisões') + ', ' + plural(a.comments, 'comentário', 'comentários')),
+      el('button', { class: 'btn sm', type: 'button', onclick: async () => {
+        const others = g.articles.filter(x => x.id !== a.id);
+        if (!(await confirmDlg('Manter ' + a.art, 'Os outros (' + others.map(x => x.art).join(', ') + ') saem da triagem como duplicados. As decisões deles ficam guardadas e dá para restaurar depois.', 'Manter este'))) return;
+        act({ keep: a.id, remove: others.map(x => x.id) }, 'Duplicados removidos da triagem.');
+      } }, 'Manter este')))),
+    el('div', { class: 'row' }, el('button', { class: 'btn quiet sm', type: 'button', onclick: () => act({ ignore: g.articles.map(x => x.id) }, 'Marcados como artigos diferentes.') }, 'Não são duplicados'))));
+  put(box,
+    d.groups.length ? el('p', null, el('b', null, plural(d.groups.length, 'grupo', 'grupos') + ' de possíveis duplicados.')) : el('p', { class: 'meta ok' }, quiet ? 'Nenhum duplicado encontrado na última verificação.' : 'Nenhum duplicado encontrado.'),
+    groups,
+    d.hidden.length ? el('details', null, el('summary', null, 'Marcados como duplicados (' + d.hidden.length + ')'),
+      el('div', { class: 'tw' }, el('table', null, el('tbody', null, d.hidden.map(h => el('tr', null, el('td', { class: 'nw' }, h.art), el('td', null, h.title), el('td', { class: 'nw' }, 'duplicado de ' + (h.keep_art || '?')),
+        el('td', null, el('button', { class: 'btn sm', type: 'button', onclick: async () => {
+          try { await api(R('/duplicates/restore'), { method: 'POST', body: { id: h.id } }); toast(h.art + ' voltou para a triagem.'); await reloadReview(); loadDups(box); } catch (e) { toast(e.message, true); }
+        } }, 'Restaurar')))))))) : null);
+}
+
+async function loadHistory(box) {
+  try {
+    const r = await api(R('/imports'));
+    box.replaceChildren(r.imports.length ? el('div', { class: 'tw' }, el('table', null,
+      el('thead', null, el('tr', null, ['Data', 'Quem', 'Arquivos', 'Lidas', 'Importadas', 'Ignoradas'].map(h => el('th', null, h)))),
+      el('tbody', null, r.imports.map(i => el('tr', null, el('td', { class: 'nw' }, fmt(i.ts)), el('td', null, i.user || '—'), el('td', null, i.files.join(', ')),
+        el('td', { class: 'nw' }, i.entries), el('td', { class: 'nw' }, i.added), el('td', { class: 'nw' }, i.skipped)))))) : el('p', { class: 'meta' }, 'Nenhuma importação de BibTeX ainda.'));
+  } catch (e) { box.replaceChildren(el('p', { class: 'err' }, e.message)); }
+}
+
+/* ---------- configuração da revisão ---------- */
+async function viewConfig(main) {
+  const rev = S.rb.review;
+  const name = el('input', { type: 'text', maxlength: '200', value: rev.name });
+  const desc = el('textarea', { maxlength: '4000', rows: '3' }); desc.value = rev.description;
+  const about = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Sobre a revisão'),
+    el('div', { class: 'stack-form' }, field('Nome', name), field('Descrição', desc)),
+    el('div', { class: 'row' }, el('button', { class: 'btn pri', type: 'button', onclick: async () => {
+      try { await api(R(), { method: 'PATCH', body: { name: name.value, description: desc.value } }); S.rb.review.name = name.value.trim(); S.rb.review.description = desc.value.trim(); toast('Revisão atualizada.'); render(); }
+      catch (e) { toast(e.message, true); }
+    } }, 'Salvar')));
+
   const pub = el('div', { class: 'panel' });
   const drawPub = () => {
+    const on = S.rb.review.published;
     pub.replaceChildren(el('h2', { class: 'sec' }, 'Publicação dos resultados'),
-      el('p', null, 'Situação: ', el('span', { class: 'stat ' + (S.boot.published ? 'on' : 'off') }, S.boot.published ? 'Publicado' : 'Não publicado')),
-      el('p', { class: 'meta' }, S.boot.published ? 'Todos os revisores veem decisões, códigos, comentários e a situação final de cada artigo.' : 'Cada revisor vê somente as próprias decisões, comentários e log. Você enxerga tudo.'),
-      el('button', { class: 'btn ' + (S.boot.published ? '' : 'pri'), type: 'button', onclick: async () => {
-        const next = !S.boot.published;
-        if (!(await confirmDlg(next ? 'Publicar resultados' : 'Desfazer publicação',
-          next ? 'A partir de agora todos os revisores poderão ver as decisões e comentários uns dos outros. Confirmar?' : 'Os revisores voltarão a ver apenas o que escolheram. Confirmar?', next ? 'Publicar' : 'Despublicar'))) return;
-        try { const r = await api('/api/admin/publish', { method: 'POST', body: { published: next } }); S.boot.published = r.published; S.boot.seesAll = true; await loadArticles(); render(); toast(next ? 'Resultados publicados.' : 'Publicação desfeita.'); }
+      el('p', null, 'Situação: ', el('span', { class: 'stat ' + (on ? 'on' : 'off') }, on ? 'Publicado' : 'Não publicado')),
+      el('p', { class: 'meta' }, on ? 'Todos os revisores veem decisões, códigos, comentários e a situação final de cada artigo.' : 'Cada revisor vê somente as próprias decisões e comentários. Administradores e visualizadores veem tudo.'),
+      el('button', { class: 'btn ' + (on ? '' : 'pri'), type: 'button', onclick: async () => {
+        if (!(await confirmDlg(on ? 'Desfazer publicação' : 'Publicar resultados',
+          on ? 'Os revisores voltarão a ver apenas o que escolheram. Confirmar?' : 'A partir de agora todos os revisores poderão ver as decisões e comentários uns dos outros. Confirmar?', on ? 'Despublicar' : 'Publicar'))) return;
+        try { await api(R(), { method: 'PATCH', body: { published: !on } }); await reloadReview(); toast(on ? 'Publicação desfeita.' : 'Resultados publicados.'); render(); }
         catch (e) { toast(e.message, true); }
-      } }, S.boot.published ? 'Desfazer publicação' : 'Publicar para todos'));
+      } }, on ? 'Desfazer publicação' : 'Publicar para todos'));
   };
   drawPub();
 
+  const people = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Pessoas'), el('p', { class: 'meta' }, 'Carregando…'));
+  const ce = criteriaEditor(S.rb.criteria);
+  const crit = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Critérios de elegibilidade'),
+    el('p', { class: 'meta' }, 'Os códigos (I1, E3…) não mudam ao editar o texto. Critérios já usados em alguma decisão não podem ser removidos.'),
+    ce.node,
+    el('div', { class: 'row' }, el('button', { class: 'btn pri', type: 'button', onclick: async () => {
+      try { const r = await api(R('/criteria'), { method: 'PUT', body: { criteria: ce.get() } }); S.rb.criteria = r.criteria; toast('Critérios salvos.'); render(); }
+      catch (e) { toast(e.message, true); }
+    } }, 'Salvar critérios')));
+  const exp = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Exportação'),
+    el('div', { class: 'row' }, el('a', { class: 'btn', href: R('/export/decisoes.csv'), download: '' }, 'Baixar decisões (CSV)'), el('a', { class: 'btn', href: R('/export/log.csv'), download: '' }, 'Baixar log da revisão (CSV)')),
+    el('p', { class: 'meta' }, 'Uma linha por artigo, com a decisão e os códigos de cada revisor e a situação final.'));
+  main.append(about, people, crit, pub, exp);
+  drawPeople(people);
+}
+
+async function drawPeople(box) {
+  let data;
+  try { data = await api(R('/members')); } catch (e) { box.replaceChildren(el('p', { class: 'err' }, e.message)); return; }
+  const refresh = async (msg) => { if (msg) toast(msg); try { await reloadReview(); } catch (e) { toast(e.message, true); } drawPeople(box); };
+  const patch = async (id, body) => { try { await api(R('/members/' + id), { method: 'PATCH', body }); refresh('Papel atualizado.'); } catch (e) { toast(e.message, true); drawPeople(box); } };
+  const rows = data.members.map(u => {
+    const role = el('select', { 'aria-label': 'Papel de ' + u.name }, Object.entries(ROLE).map(([k, n]) => el('option', { value: k }, n))); role.value = u.role;
+    role.addEventListener('change', () => patch(u.id, { role: role.value }));
+    const tb = el('input', { type: 'checkbox', 'aria-label': 'Desempate', disabled: u.role === 'viewer' }); tb.checked = u.tiebreaker;
+    tb.addEventListener('change', () => patch(u.id, { tiebreaker: tb.checked }));
+    const sc = el('input', { type: 'checkbox', 'aria-label': 'Faz triagem' }); sc.checked = u.screens;
+    sc.addEventListener('change', () => patch(u.id, { screens: sc.checked }));
+    const rm = el('button', { class: 'btn quiet sm', type: 'button', onclick: async () => {
+      if (!(await confirmDlg('Remover ' + u.name, u.name + ' deixa de ver esta revisão. As decisões e comentários já feitos ficam guardados no log, mas deixam de contar no consenso.', 'Remover'))) return;
+      try { await api(R('/members/' + u.id), { method: 'DELETE' }); refresh(u.name + ' saiu da revisão.'); if (u.id === S.user.id && !S.user.master) go('#/'); } catch (e) { toast(e.message, true); }
+    } }, 'Remover');
+    return el('tr', null, el('td', null, u.name, el('div', { class: 'meta' }, u.username + (u.active ? '' : ' (conta desativada)'))), el('td', null, role),
+      el('td', null, tb), el('td', null, u.role === 'admin' ? sc : el('span', { class: 'meta' }, u.role === 'reviewer' ? 'sim' : 'não')),
+      el('td', { class: 'nw' }, u.decisions + ' / ' + data.total), el('td', { class: 'nw' }, u.comments), el('td', null, rm));
+  });
+  const nu = { username: el('input', { type: 'text', autocapitalize: 'none', maxlength: '32', placeholder: 'ex.: maria.silva' }), role: el('select', null, Object.entries(ROLE).map(([k, n]) => el('option', { value: k }, n))),
+    tb: el('input', { type: 'checkbox', id: 'ntb' }), name: el('input', { type: 'text', maxlength: '80' }), password: el('input', { type: 'text', value: randomPw(), autocomplete: 'off' }) };
+  nu.role.value = 'reviewer';
+  nu.role.addEventListener('change', () => { nu.tb.disabled = nu.role.value === 'viewer'; if (nu.tb.disabled) nu.tb.checked = false; });
+  const add = el('button', { class: 'btn pri', type: 'button', onclick: async () => {
+    const isNew = !!nu.name.value.trim();
+    try {
+      const r = await api(R('/members'), { method: 'POST', body: { username: nu.username.value, role: nu.role.value, tiebreaker: nu.tb.checked, name: isNew ? nu.name.value : undefined, password: isNew ? nu.password.value : undefined } });
+      if (r.created) await dialog('Conta criada', ['Usuário: ' + nu.username.value.trim(), el('br'), 'Senha inicial: ' + nu.password.value, el('br'), 'Anote agora e envie à pessoa. Ela pode trocar a senha depois.'], [{ label: 'Ok', value: true, cls: 'pri' }]);
+      refresh('Pessoa adicionada.');
+    } catch (e) { toast(e.message, true); }
+  } }, 'Adicionar');
+  box.replaceChildren(el('h2', { class: 'sec' }, 'Pessoas'),
+    el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Nome', 'Papel', 'Desempate', 'Faz triagem', 'Decisões', 'Comentários', ''].map(h => el('th', null, h)))), el('tbody', null, rows))),
+    el('p', { class: 'meta' }, 'Administradores gerenciam a revisão e, se marcado, também fazem triagem. Revisores de desempate decidem só os conflitos. Visualizadores acompanham tudo sem alterar nada.'),
+    el('h3', { class: 'sub' }, 'Adicionar pessoa'),
+    el('div', { class: 'formgrid' }, field('Usuário', nu.username), field('Papel', nu.role), el('label', { class: 'chk', for: 'ntb' }, nu.tb, 'Desempate')),
+    el('details', { class: 'leg' }, el('summary', null, 'A pessoa ainda não tem conta? Crie aqui'),
+      el('div', { class: 'formgrid' }, field('Nome completo', nu.name), field('Senha inicial', nu.password, 'Mínimo de 10 caracteres.'))),
+    el('div', { class: 'row' }, add));
+}
+
+/* ---------- contas (admin master) ---------- */
+async function viewUsers(main) {
+  let data;
+  try { data = await api('/api/admin/users'); } catch (e) { main.append(el('p', { class: 'err' }, e.message)); return; }
   const patch = async (id, body, ok) => {
-    try { await api('/api/admin/users/' + id, { method: 'PATCH', body }); toast(ok || 'Usuário atualizado.'); S.boot = { ...S.boot, ...(await api('/api/bootstrap')) }; S.user = S.boot.user; }
-    catch (e) { toast(e.message, true); render(); }
+    try { await api('/api/admin/users/' + id, { method: 'PATCH', body }); toast(ok || 'Conta atualizada.'); } catch (e) { toast(e.message, true); }
+    main.replaceChildren(); viewUsers(main);
   };
   const rows = data.users.map(u => {
     const nm = el('input', { type: 'text', value: u.name, 'aria-label': 'Nome', maxlength: '80' });
     nm.addEventListener('change', () => patch(u.id, { name: nm.value }));
-    const role = el('select', { 'aria-label': 'Papel' }, el('option', { value: 'reviewer' }, 'Revisor'), el('option', { value: 'admin' }, 'Administrador')); role.value = u.role;
-    role.addEventListener('change', () => patch(u.id, { role: role.value }));
-    const tb = el('input', { type: 'checkbox', 'aria-label': 'Desempate' }); tb.checked = u.tiebreaker; tb.addEventListener('change', () => patch(u.id, { tiebreaker: tb.checked }));
-    const ac = el('input', { type: 'checkbox', 'aria-label': 'Ativo' }); ac.checked = u.active; ac.addEventListener('change', () => patch(u.id, { active: ac.checked }));
+    const ms = el('input', { type: 'checkbox', 'aria-label': 'Admin master' }); ms.checked = u.master; ms.addEventListener('change', () => patch(u.id, { master: ms.checked }));
+    const ac = el('input', { type: 'checkbox', 'aria-label': 'Ativa' }); ac.checked = u.active; ac.addEventListener('change', () => patch(u.id, { active: ac.checked }));
     const rs = el('button', { class: 'btn sm', type: 'button', onclick: async () => {
       const pw = el('input', { type: 'text', value: randomPw(), autocomplete: 'off' });
-      const ok = await dialog('Redefinir senha de ' + u.name, ['Nova senha (anote e envie ao usuário; ele pode trocá-la depois):', pw], [{ label: 'Cancelar', value: false }, { label: 'Redefinir', value: true, cls: 'pri' }]);
-      if (ok) patch(u.id, { password: pw.value }, 'Senha redefinida. As sessões desse usuário foram encerradas.');
+      const ok = await dialog('Redefinir senha de ' + u.name, [field('Nova senha', pw, 'Anote e envie à pessoa; ela pode trocar depois.')], [{ label: 'Cancelar', value: false }, { label: 'Redefinir', value: true, cls: 'pri' }]);
+      if (ok) patch(u.id, { password: pw.value }, 'Senha redefinida. As sessões dessa pessoa foram encerradas.');
     } }, 'Redefinir senha');
-    return el('tr', null, el('td', null, nm, el('div', { class: 'meta' }, u.username)), el('td', null, role), el('td', null, tb), el('td', null, ac),
-      el('td', { class: 'nw' }, u.decisions + ' / ' + data.total), el('td', null, u.comments), el('td', null, rs));
+    return el('tr', null, el('td', null, nm, el('div', { class: 'meta' }, u.username)), el('td', null, ms), el('td', null, ac),
+      el('td', null, u.reviews.length ? u.reviews.map(r => el('div', { class: 'meta' }, el('a', { href: '#/r/' + r.id + '/triagem' }, r.name), ' (' + ROLE[r.role].toLowerCase() + ')')) : el('span', { class: 'meta' }, 'Nenhuma')),
+      el('td', null, rs));
   });
-  const nu = { username: el('input', { type: 'text', autocapitalize: 'none', maxlength: '32' }), name: el('input', { type: 'text', maxlength: '80' }), password: el('input', { type: 'text', value: randomPw(), autocomplete: 'off' }),
-    role: el('select', null, el('option', { value: 'reviewer' }, 'Revisor'), el('option', { value: 'admin' }, 'Administrador')), tb: el('input', { type: 'checkbox' }) };
+  const nu = { username: el('input', { type: 'text', autocapitalize: 'none', maxlength: '32' }), name: el('input', { type: 'text', maxlength: '80' }), password: el('input', { type: 'text', value: randomPw(), autocomplete: 'off' }), master: el('input', { type: 'checkbox', id: 'nms' }) };
   const create = el('button', { class: 'btn pri', type: 'button', onclick: async () => {
     try {
-      await api('/api/admin/users', { method: 'POST', body: { username: nu.username.value, name: nu.name.value, password: nu.password.value, role: nu.role.value, tiebreaker: nu.tb.checked } });
-      await dialog('Usuário criado', ['Usuário: ' + nu.username.value, el('br'), 'Senha inicial: ' + nu.password.value, el('br'), 'Anote agora e envie ao usuário.'], [{ label: 'Ok', value: true, cls: 'pri' }]);
-      S.boot = { ...S.boot, ...(await api('/api/bootstrap')) }; S.user = S.boot.user; render();
+      await api('/api/admin/users', { method: 'POST', body: { username: nu.username.value, name: nu.name.value, password: nu.password.value, master: nu.master.checked } });
+      await dialog('Conta criada', ['Usuário: ' + nu.username.value.trim(), el('br'), 'Senha inicial: ' + nu.password.value, el('br'), 'Anote agora e envie à pessoa.'], [{ label: 'Ok', value: true, cls: 'pri' }]);
+      main.replaceChildren(); viewUsers(main);
     } catch (e) { toast(e.message, true); }
-  } }, 'Criar usuário');
-  main.append(pub,
-    el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Usuários'),
-      el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Nome / usuário', 'Papel', 'Desempate', 'Ativo', 'Decisões', 'Comentários', ''].map(h => el('th', null, h)))), el('tbody', null, rows))),
-      el('p', { class: 'meta' }, 'Revisores marcados como "Desempate" decidem só os conflitos entre os demais e veem a fila de desempate. Desativar um usuário encerra as sessões dele; o histórico permanece.')),
-    el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Novo usuário'),
-      el('div', { class: 'formgrid' },
-        el('div', null, el('label', null, 'Usuário (login)'), nu.username), el('div', null, el('label', null, 'Nome'), nu.name), el('div', null, el('label', null, 'Senha inicial'), nu.password),
-        el('div', null, el('label', null, 'Papel'), nu.role), el('label', { class: 'chk' }, nu.tb, 'Revisor de desempate'), create)),
-    el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Exportação'),
-      el('div', { class: 'row' }, el('a', { class: 'btn', href: '/api/admin/export/decisoes.csv', download: '' }, 'Baixar decisões (CSV)'), el('a', { class: 'btn', href: '/api/admin/export/log.csv', download: '' }, 'Baixar log completo (CSV)')),
-      el('p', { class: 'meta' }, 'O CSV de decisões traz uma linha por artigo, com decisão e códigos de cada revisor e a situação final, pronto para voltar ao Rayyan ou ao Excel.')));
+  } }, 'Criar conta');
+  main.append(
+    el('div', { class: 'pagehead' }, el('div', null, el('h2', null, 'Contas'), el('p', null, 'Todas as contas do sistema. O papel de cada pessoa é definido dentro de cada revisão.'))),
+    el('div', { class: 'panel' }, el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Nome', 'Admin master', 'Ativa', 'Revisões', ''].map(h => el('th', null, h)))), el('tbody', null, rows))),
+      el('p', { class: 'meta' }, 'Desativar uma conta encerra as sessões dela; o histórico permanece. Admins master veem e administram todas as revisões.')),
+    el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Nova conta'),
+      el('div', { class: 'formgrid' }, field('Usuário', nu.username), field('Nome', nu.name), field('Senha inicial', nu.password), el('label', { class: 'chk', for: 'nms' }, nu.master, 'Admin master'), create)),
+    el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Log completo'),
+      el('div', { class: 'row' }, el('a', { class: 'btn', href: '/api/admin/export/log.csv', download: '' }, 'Baixar log de todas as revisões (CSV)')),
+      el('p', { class: 'meta' }, 'Inclui acessos e alterações de contas.')));
 }
 
 /* ---------- início ---------- */
-window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.user && ['triagem', 'resumo', 'log', 'admin'].includes(h) && h !== S.view) { S.view = h; render(); } });
+window.addEventListener('hashchange', () => { if (S.user) route().catch(e => toast(e.message, true)); });
 (async () => {
   try { await start(); } catch { renderLogin(); }
 })();

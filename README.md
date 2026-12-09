@@ -1,7 +1,7 @@
 # Triagem · Revisão sistemática (review-funnel)
 
 Sistema próprio para a triagem de títulos e resumos, com login, tela de administração,
-log de alterações e visual da Unicamp. Node 22 + SQLite, **sem dependências externas** (nada de `npm install`).
+log de alterações e identidade visual da Faculdade de Tecnologia (FT/Unicamp): logo oficial, fonte REM e cores da marca, tudo servido localmente. Node 22 + SQLite, **sem dependências externas** (nada de `npm install`).
 
 ## Subir
 
@@ -16,26 +16,43 @@ com HTTPS para essa porta (por exemplo Cloudflare Tunnel: `cloudflared tunnel --
 ou um hostname público apontando para `http://localhost:3000`). Mantenha `COOKIE_SECURE=true` e `TRUST_PROXY=true`.
 Para testar em `http://localhost` no Safari, use `COOKIE_SECURE=false`.
 
+## Revisões, papéis e contas
+
+O sistema guarda várias revisões ao mesmo tempo. Cada uma tem seus próprios artigos, critérios, membros, log e publicação.
+
+| Papel | Onde vale | O que faz |
+|---|---|---|
+| Admin master | o sistema todo | vê e administra todas as revisões; cria, desativa e redefine contas (aba Contas) |
+| Administrador | uma revisão | gerencia pessoas, critérios, importação, duplicados, publicação e CSVs; por padrão também faz triagem (dá para desmarcar) e pode atuar em nome de um revisor |
+| Revisor | uma revisão | decide Incluir, Excluir ou Talvez com os códigos dos critérios; o de desempate decide só os conflitos |
+| Visualizador | uma revisão | acompanha tudo (decisões, comentários, situação, resumo e log), sem alterar nada e sem contar no consenso |
+
+- Ao entrar, a pessoa vê só as revisões em que tem papel. Qualquer pessoa pode criar uma revisão nova e fica como administradora dela.
+- O administrador inclui pessoas pelo nome de usuário ou cria a conta ali mesmo (nome e senha inicial).
+- Cada revisão precisa de pelo menos um administrador.
+- Critérios têm texto curto (aparece nos botões) e texto do protocolo (aparece ao passar o mouse e na legenda). Os códigos (I1, E3…) não mudam ao editar; critérios já usados em decisões não podem ser removidos.
+
+## Importação de BibTeX e duplicados
+
+Na aba **Artigos** o administrador envia um ou vários arquivos `.bib`. Antes de importar, cada referência é comparada com as que já estão na revisão e com as dos outros arquivos, pelo título, pelo início do resumo (primeiros ~250 caracteres) e pelo DOI. As que parecem duplicadas vêm desmarcadas, e você decide o que entra.
+
+A mesma aba procura duplicados entre os artigos já importados. Ao escolher qual manter, os outros saem da triagem (as decisões ficam guardadas) e podem ser restaurados.
+
 ## Primeiro acesso
 
-- Na primeira inicialização o banco recebe os **557 artigos**, as decisões, os códigos e os comentários
-  vindos do Rayyan, cada um já registrado no log como "Importação (Rayyan)".
-- Usuários criados: `joao` (administrador, senha = `ADMIN_PASSWORD`), `daniel` e `artur` (senhas geradas,
-  mostradas nos logs do contêiner). Artur entra como **revisor de desempate**.
-- Em **Administração** você redefine senhas, cria usuários, ativa/desativa e baixa CSVs.
+- Na primeira inicialização, o admin master é criado com `ADMIN_USER`/`ADMIN_PASSWORD`. Se existir `seed/seed.json`, nasce também a revisão importada do Rayyan, com os 557 artigos, decisões, códigos e comentários, e as contas `daniel` e `artur` (senhas geradas, mostradas nos logs uma vez).
+- Bancos criados por versões anteriores (uma revisão só) são migrados automaticamente na inicialização: tudo vira a revisão nº 1, e o antigo administrador vira admin master.
 
-## Como funciona
+## Como funciona a triagem
 
 | Quem | O que vê antes de publicar | Depois de publicar |
 |---|---|---|
 | Revisor | só as próprias decisões, códigos, comentários e log | tudo de todos, com a situação final |
 | Revisor de desempate | idem, mais a **fila de desempate** (artigos em que os demais divergiram), sem ver quem votou o quê | tudo |
-| Administrador | tudo sempre; pode atuar em nome de outro usuário (fica no log com os dois nomes) | tudo |
+| Administrador e visualizador | tudo sempre | tudo |
 
-- Decisões: Incluir, Excluir, Talvez ou Limpar (indefinido). Motivos: códigos I1–I7 e E1–E10, com o texto completo ao passar o mouse e na legenda.
 - Situação final: consenso entre os revisores comuns; havendo divergência, vale a decisão de quem é de desempate.
-- Publicar e despublicar pelo botão em Administração; ambos ficam no log.
-- O servidor aplica as regras de visibilidade: o que não pode ser visto nem sai pela API.
+- O servidor aplica as regras de visibilidade: o que não pode ser visto nem sai pela API. Quem não participa de uma revisão recebe "não encontrada".
 
 ## Dados e backup
 
@@ -57,10 +74,10 @@ todo texto exibido é escapado. O seletor "atuar em nome de" só existe para o a
 ## Testes
 
 ```bash
-node --test tests/api.test.mjs    # 10 testes de API (visibilidade, log, permissões, CSV, limites)
+node --test tests/api.test.mjs    # 16 testes de API (papéis por revisão, importação, duplicados, critérios, CSV, limites)
 ```
 
 ## Estrutura
 
-`server.js` API e arquivos estáticos · `db.js` banco, senhas e carga inicial · `public/` interface ·
+`server.js` API e arquivos estáticos · `db.js` banco, migrações, senhas e carga inicial · `bib.js` leitura de BibTeX · `dedup.js` detecção de duplicados · `public/` interface ·
 `seed/` dados do Rayyan e critérios · `tests/` testes.
