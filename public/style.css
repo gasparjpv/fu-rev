@@ -138,8 +138,8 @@ input[type=checkbox]{accent-color:var(--inc);width:18px;height:18px;margin:0}
 kbd{font:600 11.5px/1 var(--ui);padding:3px 5px;border-radius:5px;border:1px solid currentColor;opacity:.6;margin-left:4px}
 
 /* ---------- triagem: trilho com o decantador + fluxo de leitura ---------- */
-.triage{display:grid;grid-template-columns:264px minmax(0,1fr);gap:40px;align-items:start}
-.rail{position:sticky;top:124px;max-height:calc(100vh - 140px);overflow:auto;scrollbar-width:thin;padding:2px 6px 12px 2px;display:flex;flex-direction:column;gap:24px}
+.triage{display:grid;grid-template-columns:284px minmax(0,1fr);gap:32px;align-items:start}
+.rail{position:sticky;top:124px;max-height:calc(100vh - 140px);overflow:auto;scrollbar-width:thin;scrollbar-gutter:stable;padding:2px 16px 12px 2px;display:flex;flex-direction:column;gap:24px}
 .fbox > summary{cursor:pointer;font-weight:700;font-size:15px;list-style:none;display:flex;align-items:center;gap:10px;min-height:44px}
 .fbox > summary::-webkit-details-marker{display:none}
 .fbox > summary::before{content:"";width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .2s}
@@ -175,6 +175,15 @@ kbd{font:600 11.5px/1 var(--ui);padding:3px 5px;border-radius:5px;border:1px sol
 .dec-head b{font:650 32px/1.05 var(--read);letter-spacing:-.02em;font-variant-numeric:lining-nums tabular-nums}
 .dec-head b small{font:400 15px var(--ui);color:var(--ink2);letter-spacing:0;margin-left:4px}
 .vessel{display:block;width:100%;max-width:172px;height:auto;overflow:visible}
+/* Em telas largas, o vaso fica pequeno e ao lado da legenda, para não empurrar o resto do trilho. */
+@media (min-width:981px){
+  .decanter{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-areas:"head head" "vessel legend";column-gap:18px;row-gap:12px;align-items:center}
+  .dec-head{grid-area:head}
+  .decanter .vessel{grid-area:vessel;width:84px;max-width:none}
+  .dec-legend{grid-area:legend;font-size:13.5px;gap:7px}
+  .dec-legend li{grid-template-columns:12px 1fr auto;gap:8px}
+  .dec-legend .sw{width:12px;height:12px}
+}
 .vessel .turbid{fill:var(--pend)}
 .vessel .glass{fill:none;stroke:var(--ink2);stroke-width:2;stroke-linejoin:round;opacity:.55}
 .vessel .lyr{transform:translateY(var(--y,334px));transition:transform .6s var(--ease)}
@@ -309,7 +318,7 @@ mark{background:color-mix(in srgb,var(--inc-layer) 38%,transparent);color:inheri
 .note .x:hover{opacity:1;background:color-mix(in srgb,var(--warn-ink) 10%,transparent)}
 
 /* ---------- resumo da revisão ---------- */
-.overview{display:grid;grid-template-columns:240px minmax(0,1fr);gap:28px;align-items:start;margin-bottom:16px}
+.overview{display:grid;grid-template-columns:300px minmax(0,1fr);gap:28px;align-items:start;margin-bottom:16px}
 .overview .decanter{background:var(--surface);border:1px solid var(--line);border-radius:var(--leaf);padding:20px 22px}
 .kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;margin-bottom:16px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:6px 0}
 .overview .kpis{margin:0 0 16px}
