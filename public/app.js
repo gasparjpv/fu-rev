@@ -1246,9 +1246,14 @@ async function drawPeople(box) {
     const rn = u.master && !S.user.master ? null : el('button', { class: 'btn quiet sm', type: 'button', onclick: async () => {
       const v = await askName(u); if (v) patch(u.id, { name: v }, 'Nome atualizado.');
     } }, 'Editar nome');
+    const rs = u.id === S.user.id || (!S.user.master && (u.master || u.role === 'admin')) ? null : el('button', { class: 'btn quiet sm', type: 'button', onclick: async () => {
+      const pw = await askNewPassword(u); if (!pw) return;
+      try { await api(R('/members/' + u.id + '/password'), { method: 'POST', body: { password: pw } }); toast('Senha redefinida. As sessões dessa pessoa foram encerradas.'); }
+      catch (e) { toast(e.message, true); }
+    } }, 'Redefinir senha');
     return el('tr', null, el('td', null, u.name, el('div', { class: 'meta' }, u.username + (u.active ? '' : t(' (conta desativada)')))), el('td', null, role),
       el('td', null, tb), el('td', null, u.role === 'admin' ? sc : el('span', { class: 'meta' }, u.role === 'reviewer' ? 'sim' : 'não')),
-      el('td', { class: 'nw' }, u.decisions + ' / ' + data.total), el('td', { class: 'nw' }, u.comments), el('td', null, el('div', { class: 'row' }, rn, rm)));
+      el('td', { class: 'nw' }, u.decisions + ' / ' + data.total), el('td', { class: 'nw' }, u.comments), el('td', null, el('div', { class: 'row' }, rn, rs, rm)));
   });
   const nu = { username: el('input', { type: 'text', autocapitalize: 'none', maxlength: '32', placeholder: 'ex.: maria.silva' }), role: el('select', null, Object.entries(ROLE).map(([k, n]) => el('option', { value: k }, n))),
     tb: el('input', { type: 'checkbox', id: 'ntb' }), name: el('input', { type: 'text', maxlength: '80' }), password: el('input', { type: 'text', value: randomPw(), autocomplete: 'off' }) };
@@ -1283,6 +1288,14 @@ async function askName(u) {
   return v;
 }
 const renamedSelf = (id, v) => { if (id === S.user.id) S.user.name = v; };
+// Janela para redefinir a senha; já vem com uma senha aleatória. Devolve a senha escolhida ou null.
+async function askNewPassword(u) {
+  const pw = el('input', { type: 'text', value: randomPw(), autocomplete: 'off', maxlength: '200' });
+  const ok = await dialog(t('Redefinir senha de {nome}', { nome: u.name }), [field('Nova senha', pw, 'Anote e envie à pessoa; no próximo acesso, ela terá de criar uma senha própria.')], [{ label: 'Cancelar', value: false }, { label: 'Redefinir', value: true, cls: 'pri' }]);
+  if (!ok) return null;
+  if (pw.value.length < 8) { toast(t('A senha deve ter ao menos 8 caracteres.'), true); return null; }
+  return pw.value;
+}
 
 /* ---------- contas (admin master) ---------- */
 async function viewUsers(main) {
@@ -1301,9 +1314,8 @@ async function viewUsers(main) {
     const ms = el('input', { type: 'checkbox', 'aria-label': 'Admin master' }); ms.checked = u.master; ms.addEventListener('change', () => patch(u.id, { master: ms.checked }));
     const ac = el('input', { type: 'checkbox', 'aria-label': 'Ativa' }); ac.checked = u.active; ac.addEventListener('change', () => patch(u.id, { active: ac.checked }));
     const rs = el('button', { class: 'btn sm', type: 'button', onclick: async () => {
-      const pw = el('input', { type: 'text', value: randomPw(), autocomplete: 'off' });
-      const ok = await dialog(t('Redefinir senha de {nome}', { nome: u.name }), [field('Nova senha', pw, 'Anote e envie à pessoa; no próximo acesso, ela terá de criar uma senha própria.')], [{ label: 'Cancelar', value: false }, { label: 'Redefinir', value: true, cls: 'pri' }]);
-      if (ok) patch(u.id, { password: pw.value }, 'Senha redefinida. As sessões dessa pessoa foram encerradas.');
+      const pw = await askNewPassword(u);
+      if (pw) patch(u.id, { password: pw }, 'Senha redefinida. As sessões dessa pessoa foram encerradas.');
     } }, 'Redefinir senha');
     return el('tr', null, el('td', null, el('div', null, u.name), el('div', { class: 'meta' }, u.username)), el('td', null, ms), el('td', null, ac),
       el('td', null, u.reviews.length ? u.reviews.map(r => el('div', { class: 'meta' }, el('a', { href: '#/r/' + r.id + '/triagem' }, r.name), ' (' + t(ROLE[r.role]).toLowerCase() + ')')) : el('span', { class: 'meta' }, 'Nenhuma')),

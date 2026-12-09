@@ -176,6 +176,17 @@ test('membros: adicionar existente, criar conta, visualizador e último admin', 
   const jm = (await d.req('GET', R + '/members')).json.members.find(m => m.username === 'joao');
   assert.equal(jm.master, true);
   assert.equal((await d.req('PATCH', R + '/members/' + jm.id, { name: 'Outro' })).status, 403);
+  // Nova senha pela revisão: vale para quem só participa de revisões deste admin; nunca para admin, master ou si mesmo.
+  assert.equal((await d.req('POST', R + '/members/' + jm.id + '/password', { password: 'senha-nova-123' })).status, 403, 'master');
+  assert.equal((await d.req('POST', R + '/members/' + me.id + '/password', { password: 'senha-nova-123' })).status, 400, 'a própria');
+  assert.equal((await d.req('POST', R + '/members/' + art.id + '/password', { password: 'senha-nova-123' })).status, 403, 'Artur está em outra revisão');
+  assert.equal((await d.req('POST', R + '/members/' + ori.id + '/password', { password: 'curta' })).status, 400);
+  assert.equal((await d.req('POST', R + '/members/' + ori.id + '/password', { password: 'senha-nova-123' })).status, 200);
+  assert.equal((await v.req('GET', '/api/bootstrap')).status, 401, 'sessões encerradas');
+  pw.orientador = 'senha-nova-123';
+  const v2 = new Client(); const lg = await v2.login('orientador');
+  assert.equal(lg.status, 200); assert.equal(lg.json.user.mustChange, true, 'terá de criar a própria senha');
+  await as('orientador');
   assert.equal((await d.req('DELETE', R + '/members/' + jm.id)).status, 200);
 });
 

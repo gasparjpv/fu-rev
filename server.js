@@ -499,6 +499,31 @@ route('PATCH', `/api/reviews/${ID}/members/${ID}`, { auth: true }, (c) => {
   return { ok: true };
 });
 
+// Nova senha para um revisor ou visualizador. Só vale para quem participa apenas de revisões que este admin
+// também administra: assim o admin de uma revisão não toma a conta que alguém usa em outra revisão.
+route('POST', `/api/reviews/${ID}/members/${ID}/password`, { auth: true }, async (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  const rid = ax.r.id, uid = Number(c.params[1]);
+  const m = db.prepare('SELECT m.*, u.username, u.master FROM members m JOIN users u ON u.id=m.user_id WHERE m.review_id=? AND m.user_id=?').get(rid, uid);
+  if (!m) throw new HttpError(404, 'Essa pessoa não participa desta revisão.');
+  if (uid === c.user.id) throw bad('Para mudar a sua senha, use o botão Senha no topo.');
+  if (!c.user.master) {
+    if (m.master || m.role === 'admin') throw new HttpError(403, 'A senha de um administrador só pode ser redefinida pelo admin master.');
+    const other = db.prepare(`SELECT 1 FROM members x WHERE x.user_id=? AND x.review_id<>? AND NOT EXISTS
+      (SELECT 1 FROM members y WHERE y.review_id=x.review_id AND y.user_id=? AND y.role='admin')`).get(uid, rid, c.user.id);
+    if (other) throw new HttpError(403, 'Essa pessoa também participa de revisões que você não administra. Peça ao admin master para redefinir a senha.');
+  }
+  const pw = String(c.body.password || '');
+  if (pw.length < 8 || pw.length > 200) throw bad('A senha deve ter ao menos 8 caracteres.');
+  const hash = await hashPassword(pw);
+  tx(() => {
+    db.prepare('UPDATE users SET pass_hash=?, must_change=1 WHERE id=?').run(hash, uid);
+    db.prepare('DELETE FROM sessions WHERE user_id=?').run(uid);
+    addLog({ actor: c.user.id, review: rid, action: 'senha_redefinida', detail: { usuario: m.username } });
+  });
+  return { ok: true };
+});
+
 route('DELETE', `/api/reviews/${ID}/members/${ID}`, { auth: true }, (c) => {
   const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
   const rid = ax.r.id, uid = Number(c.params[1]);
