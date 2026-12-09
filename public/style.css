@@ -692,3 +692,6 @@ main.wrap.wide{max-width:1680px}
 .appver{font-size:12.5px;color:var(--ink2);letter-spacing:.01em}
 .appfoot{padding-bottom:28px;margin-top:-36px;text-align:right}
 .loginbox .appver{display:block;margin-top:28px;text-align:center}
+
+/* aviso dentro de diálogos (ex.: desempates pendentes ao iniciar a etapa seguinte) */
+.warnbox{background:color-mix(in srgb,var(--exc) 12%,var(--surface));border-left:3px solid var(--exc);border-radius:4px 10px 10px 4px;padding:10px 12px;margin:0 0 12px;color:var(--ink);font-weight:600}

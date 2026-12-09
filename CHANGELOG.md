@@ -3,6 +3,11 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.2.1] — 2026-12-09
+
+- Ao iniciar a etapa seguinte, a confirmação avisa quantos artigos ainda aguardam desempate
+  (por exemplo, Talvez × Excluir sem a decisão do revisor de desempate), porque eles não passam e o desempate trava.
+
 ## [1.2.0] — 2026-12-09
 
 - Filtro "Minha decisão" com várias opções ao mesmo tempo (por exemplo, Sem decisão + Talvez); "Todas" limpa a escolha.
@@ -33,3 +38,4 @@ Primeira versão estável.
 | 2026-12-09 | 1.0.0 | eb6e3e20ea | primeira versão estável |
 | (data do deploy) | 1.1.0 | 177ad3d5f8 | versão no rodapé e no login |
 | (data do deploy) | 1.2.0 | adab614179 | filtro de decisão múltiplo; exportações da síntese |
+| (data do deploy) | 1.2.1 | 5e93c0f6e6 | aviso de desempates pendentes ao iniciar a etapa |

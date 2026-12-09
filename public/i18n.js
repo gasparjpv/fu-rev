@@ -338,6 +338,7 @@ const EN = {
   'Anotação no PDF': 'PDF annotation', 'Anotação editada': 'Annotation edited', 'Anotação removida': 'Annotation removed',
   '; substituiu {f}': '; replaced {f}', '; interrompida': '; stopped', 'p. {n}': 'p. {n}',
   'enviado manualmente': 'uploaded manually',
+  'Atenção: {n} ainda aguardam desempate. Se iniciar agora, eles não passam para a {etapa} e o desempate deles fica travado.': 'Warning: {n} are still awaiting a tiebreak. If you start now, they will not move on to {etapa} and their tiebreak will be locked.',
   'Baixar anotações dos PDFs da {etapa} (CSV)': 'Download PDF annotations for {etapa} (CSV)',
   'Baixar anotações dos PDFs dos artigos da síntese (CSV)': 'Download PDF annotations for the synthesis articles (CSV)',
   'PDF maior que 25 MB.': 'PDF larger than 25 MB.', 'Substituir PDF': 'Replace PDF', 'Substituir': 'Replace',
