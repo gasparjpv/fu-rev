@@ -291,7 +291,7 @@ async function start(loginPw) {
 function parseHash() {
   const p = location.hash.replace(/^#\/?/, '').split('/');
   if (p[0] === 'r' && /^\d+$/.test(p[1] || '') && p[2] === 'pdf' && /^\d+$/.test(p[3] || '')) return { rid: Number(p[1]), view: 'leitor', aid: Number(p[3]) };
-  if (p[0] === 'r' && /^\d+$/.test(p[1] || '')) return { rid: Number(p[1]), view: ['triagem', 'resumo', 'log', 'artigos', 'config'].includes(p[2]) ? p[2] : 'triagem' };
+  if (p[0] === 'r' && /^\d+$/.test(p[1] || '')) return { rid: Number(p[1]), view: ['triagem', 'resumo', 'etapas', 'log', 'artigos', 'config'].includes(p[2]) ? p[2] : 'triagem' };
   if (p[0] === 'nova') return { view: 'nova' };
   if (p[0] === 'usuarios') return { view: 'usuarios' };
   return { view: 'home' };
@@ -393,8 +393,8 @@ function showPending() {
     if (i.kind === 'tiebreak') return row(plural(i.n, 'artigo aguarda o seu desempate', 'artigos aguardam o seu desempate'), () => goPending({ queue: true, mine: ['none'] }), 'Ver artigos');
     if (i.kind === 'nopdf') return row(plural(i.n, 'artigo sem PDF', 'artigos sem PDF'), () => goPending({ pdf: 'without' }), 'Ver artigos');
     if (i.kind === 'maybe') return row(t('{n} em dúvida aguardam decisão para a {etapa}', { n: i.n, etapa: stageLabel(p.stage + 1) }), () => goPending({ next: 'maybe' }), 'Ver artigos');
-    if (i.kind === 'publish') return row('Tudo decidido: a etapa está pronta para publicar.', () => goPending({}, 'config'), 'Configuração');
-    if (i.kind === 'next') return row(t('Etapa publicada: pronta para iniciar a {etapa}.', { etapa: stageLabel(i.num) }), () => goPending({}), 'Ir para a triagem');
+    if (i.kind === 'publish') return row('Tudo decidido: a etapa está pronta para publicar.', () => goPending({}, 'etapas'), 'Abrir Etapas');
+    if (i.kind === 'next') return row(t('Etapa publicada: pronta para iniciar a {etapa}.', { etapa: stageLabel(i.num) }), () => goPending({}, 'etapas'), 'Abrir Etapas');
     return null;
   });
   const people = p.people.map(u => el('li', null, el('span', null, u.name + ': ' + (u.tiebreaker ? plural(u.n, 'desempate', 'desempates') : t('{n} sem decisão', { n: u.n })))));
@@ -415,7 +415,7 @@ function tabs() {
   const b = '#/r/' + S.rid + '/';
   const t = [[b + 'triagem', synth() ? 'Síntese' : 'Triagem', 'triagem']];
   if (seesAll() && !synth()) t.push([b + 'resumo', 'Resumo', 'resumo']);
-  if (me().canAdmin && !viewing()) t.push([b + 'log', 'Log', 'log'], [b + 'artigos', 'Artigos', 'artigos'], [b + 'config', 'Configuração', 'config']);
+  if (me().canAdmin && !viewing()) t.push([b + 'etapas', 'Etapas', 'etapas'], [b + 'log', 'Log', 'log'], [b + 'artigos', 'Artigos', 'artigos'], [b + 'config', 'Configuração', 'config']);
   return t;
 }
 // Seletor "Ver como" na barra superior (só para quem administra a revisão).
@@ -434,7 +434,7 @@ function viewAsPicker() {
 function render() {
   if (S.rb) {
     if (S.view === 'resumo' && (!seesAll() || synth())) S.view = 'triagem';
-    if (['log', 'artigos', 'config'].includes(S.view) && (!me().canAdmin || viewing())) S.view = 'triagem';
+    if (['etapas', 'log', 'artigos', 'config'].includes(S.view) && (!me().canAdmin || viewing())) S.view = 'triagem';
   }
   if (S.view === 'usuarios' && !S.user.master) S.view = 'home';
   const inRev = !!S.rb;
@@ -458,7 +458,7 @@ function render() {
   parts.push(main);
   if (S.view !== 'leitor') parts.push(el('footer', { class: 'wrap appfoot' }, verEl()));
   $('#app').replaceChildren(...parts);
-  const views = { home: viewHome, nova: viewNew, usuarios: viewUsers, triagem: viewTriage, resumo: viewResumo, log: viewLog, artigos: viewArticles, config: viewConfig, leitor: viewPdf };
+  const views = { home: viewHome, nova: viewNew, usuarios: viewUsers, triagem: viewTriage, resumo: viewResumo, etapas: viewFlow, log: viewLog, artigos: viewArticles, config: viewConfig, leitor: viewPdf };
   if (S.view !== 'leitor') closePdf();
   views[S.view](main);
 }
@@ -521,7 +521,7 @@ function updNextNote() {
   put(box, el('p', { class: 'note next' }, el('span', null, lead, ' ', n, ' ', t('(os incluídos, mais os que você enviar um a um no próprio artigo).'),
     maybe ? [' ', el('button', { class: 'link', type: 'button', onclick: () => { S.f.next = 'maybe'; render(); } }, t('{n} em dúvida aguardam decisão', { n: maybe }))] : null),
     S.pub ? el('button', { class: 'btn pri sm', type: 'button', disabled: !nx.articles, onclick: () => startStage(nx) }, t('Iniciar {etapa}', { etapa: stageLabel(nx.num) }))
-      : el('span', { class: 'meta' }, ' ' + t('Para iniciar, publique os resultados desta etapa em Configuração.'))));
+      : el('span', { class: 'meta' }, ' ' + t('Para iniciar, publique os resultados desta etapa.'), ' ', el('a', { href: '#/r/' + S.rid + '/etapas' }, 'Abrir Etapas'))));
 }
 async function startStage(nx) {
   // Desempates pendentes: ao encerrar a etapa, esses artigos não passam e a decisão deles trava.
@@ -1482,6 +1482,103 @@ async function loadHistory(box) {
 }
 
 /* ---------- configuração da revisão ---------- */
+/* ---------- etapas: o caminho da revisão, passo a passo (admin) ---------- */
+// Cada passo acende quando é feito; o da vez fica em destaque com o comando certo; os seguintes dizem o que os libera.
+async function setPublished(on) {
+  const f = S._flow && S._flow.cur, left = f && !on ? f.open + f.waitTb : 0;
+  const msg = on ? 'Os revisores voltarão a ver apenas o que escolheram, e as decisões destravam. Confirmar?'
+    : [left ? el('p', { class: 'warnbox' }, t('Atenção: {n} ainda sem situação final (sem a decisão de todos ou aguardando desempate). Publicando agora, as decisões travam e eles não passam para a etapa seguinte.', { n: plural(left, 'artigo', 'artigos') })) : null,
+      el('p', null, 'A partir de agora todos os revisores poderão ver as decisões e comentários uns dos outros, e ninguém poderá alterar as decisões, nem você, até desfazer a publicação. Confirmar?')];
+  if (!(await confirmDlg(on ? 'Desfazer publicação' : 'Publicar resultados', msg, on ? 'Despublicar' : 'Publicar'))) return;
+  try { await api(R(), { method: 'PATCH', body: { published: !on } }); await reloadReview(); toast(on ? 'Publicação desfeita.' : 'Resultados publicados.'); render(); }
+  catch (e) { toast(e.message, true); }
+}
+async function undoStage() {
+  if (!(await confirmDlg(t('Desfazer o início da {etapa}', { etapa: stageLabel(curStage()) }), 'A revisão volta para a etapa anterior, que continua publicada. Só funciona enquanto a etapa atual não tiver decisões nem comentários.', 'Desfazer'))) return;
+  try { await api(R('/stages/' + curStage()), { method: 'DELETE' }); S.stage = curStage() - 1; await reloadReview(); toast('Início da etapa desfeito.'); render(); } catch (e) { toast(e.message, true); }
+}
+async function viewFlow(main) {
+  const box = el('div', null, el('p', { class: 'meta' }, 'Carregando…'));
+  main.append(el('div', { class: 'pagehead' }, el('div', null, el('h2', null, 'Etapas e publicação'),
+    el('p', null, 'O caminho da revisão, passo a passo. Os passos feitos ficam marcados; o destacado é o que falta fazer agora.'))), box);
+  let f; try { f = await api(R('/flow')); } catch (e) { put(box, el('p', { class: 'err' }, e.message)); return; }
+  if (!box.isConnected) return;
+  S._flow = f;
+  put(box, el('ol', { class: 'flow' }, [1, 2, SYNTH].map(n => flowStage(n, f))));
+}
+const STEP_STATE = { done: 'Feito', warn: 'Incompleto', now: 'Agora', next: 'Depois' };
+function flowStep(s) {
+  return el('li', { class: 'fstep ' + s.state },
+    el('span', { class: 'fdot', 'aria-hidden': 'true' }, s.state === 'done' ? '✓' : s.state === 'warn' ? '!' : ''),
+    el('div', { class: 'fbody' },
+      el('div', { class: 'ftitle' }, el('h4', null, s.title), el('span', { class: 'fstate' }, STEP_STATE[s.state])),
+      el('p', null, s.text), s.body || null,
+      s.acts && s.acts.filter(Boolean).length ? el('div', { class: 'row' }, s.acts) : null));
+}
+const fbtn = (label, onclick, cls = '', extra = {}) => el('button', { class: 'btn sm ' + cls, type: 'button', onclick, ...extra }, label);
+function flowStage(n, f) {
+  const cs = f.stage, st = (S.rb.stages || []).find(x => x.num === n), after = (S.rb.stages || []).find(x => x.num === n + 1);
+  const state = n < cs ? 'done' : n === cs ? 'now' : 'next';
+  const sub = state === 'done' ? (n < SYNTH && after ? t('Encerrada: {a}, {b} para a {etapa}.', { a: plural(st.articles, 'artigo', 'artigos'), b: plural(after.articles, 'passou', 'passaram'), etapa: stageLabel(n + 1) }) : 'Encerrada.')
+    : state === 'now' ? (st ? t('Em andamento, com {n}.', { n: plural(st.articles, 'artigo', 'artigos') }) : 'Em andamento.')
+    : t('Começa quando a {etapa} for encerrada.', { etapa: stageLabel(n - 1) });
+  const acts = [];
+  if (state === 'done' && n < SYNTH) acts.push(el('button', { class: 'link', type: 'button', onclick: async () => { S.stage = n; S.limit = PAGE; S.cur = null; S.curIdx = 0; S.f = { ...FILTERS() }; try { await loadArticles(); } catch (e) { toast(e.message, true); return; } go('#/r/' + S.rid + '/triagem'); } }, 'Ver as decisões'));
+  if (state === 'now' && n > 1) acts.push(el('button', { class: 'link', type: 'button', onclick: undoStage }, t('Desfazer o início da {etapa}', { etapa: stageLabel(n) })));
+  return el('li', { class: 'fstage ' + state },
+    el('div', { class: 'fhead' }, el('span', { class: 'fnum', 'aria-hidden': 'true' }, state === 'done' ? '✓' : String(n)),
+      el('div', null, el('h3', null, stageLabel(n)), el('p', { class: 'meta' }, sub, acts.length ? [' ', acts] : null))),
+    state === 'now' ? el('ol', { class: 'fsteps' }, (n === SYNTH ? synthSteps() : flowSteps(f)).map(flowStep)) : null);
+}
+function synthSteps() {
+  const open = () => goPending({});
+  return [
+    { state: 'now', title: 'Ler, comentar e anotar', text: 'Todos veem os comentários e as anotações de todas as etapas, nos artigos escolhidos.', acts: [fbtn('Abrir a síntese', open, 'pri')] },
+    { state: 'now', title: 'Escrever o artigo no Overleaf', text: 'Na síntese, gere o pacote LaTeX com o modelo de revista, as referências e o rascunho da triagem, e abra no Overleaf ou baixe em .zip.', acts: [fbtn('Abrir a síntese', open)] },
+  ];
+}
+function flowSteps(f) {
+  const c = f.cur, pub = f.published, nx = stageLabel(f.stage + 1);
+  const prim = c.people.filter(p => !p.tiebreaker), tbs = c.people.filter(p => p.tiebreaker);
+  const triDone = pub || c.open === 0, tbDone = pub || (triDone && c.waitTb === 0), ready = triDone && tbDone;
+  const steps = [];
+  if (c.pdf) steps.push({ state: c.pdf.missing ? 'now' : 'done', title: 'Reunir os PDFs',
+    text: c.pdf.missing ? t('{a} de {b} artigos têm PDF. Busque em acesso aberto, anexe os que faltam ou marque "texto completo não obtido".', { a: c.pdf.have, b: c.total })
+      : t('Todos os {n} artigos da triagem têm PDF.', { n: c.total }),
+    body: c.pdf.na ? el('p', { class: 'meta' }, t('{n} fora da triagem.', { n: plural(c.pdf.na, 'texto não obtido', 'textos não obtidos') })) : null,
+    acts: [c.pdf.missing ? fbtn('Ver artigos sem PDF', () => goPending({ pdf: 'without' }), 'pri') : null] });
+  steps.push({ state: pub && c.open ? 'warn' : triDone ? 'done' : 'now', title: 'Triagem pelos revisores',
+    text: c.open && pub ? t('{n} sem a decisão de todos quando os resultados foram publicados.', { n: plural(c.open, 'artigo ficou', 'artigos ficaram') })
+      : c.open ? t('{n} ainda sem a decisão de todos os revisores.', { n: plural(c.open, 'artigo', 'artigos') }) : 'Todos os revisores decidiram todos os artigos.',
+    body: prim.length ? el('ul', { class: 'fpeople' }, prim.map(p => el('li', null, el('span', null, p.name), el('span', { class: 'meta' }, t('{a} de {b}', { a: p.done, b: p.total })), trace(p.total ? p.done / p.total * 100 : 0, t('Progresso de {nome}', { nome: p.name }))))) : null,
+    acts: [!triDone ? fbtn('Abrir a triagem', () => goPending({}), 'pri') : null] });
+  if (tbs.length || c.waitTb) {
+    const who = tbs.map(p => p.name).join(', ');
+    steps.push({ state: pub && c.waitTb ? 'warn' : tbDone ? 'done' : c.waitTb ? 'now' : 'next', title: 'Desempate',
+      text: !tbs.length ? t('{n} com revisores divergentes, mas ninguém faz desempate. Marque um revisor de desempate em Configuração, em Pessoas.', { n: plural(c.waitTb, 'artigo', 'artigos') })
+        : c.waitTb && pub ? t('{n} sem desempate quando os resultados foram publicados, fora da etapa seguinte. Para resolver, desfaça a publicação.', { n: plural(c.waitTb, 'artigo ficou', 'artigos ficaram') })
+        : c.waitTb ? t('{n} o desempate de {nome}.', { n: plural(c.waitTb, 'artigo aguarda', 'artigos aguardam'), nome: who })
+        : c.doneTb ? t('{n} resolvidos por {nome}.', { n: plural(c.doneTb, 'desempate', 'desempates'), nome: who })
+        : triDone ? 'Os revisores não divergiram em nenhum artigo.' : 'Os artigos em que os revisores divergirem aparecem aqui, à medida que decidem.',
+      acts: [!tbs.length ? fbtn('Abrir Configuração', () => goPending({}, 'config'), 'pri') : c.waitTb && !pub ? fbtn('Ver a fila de desempate', () => goPending({ queue: true }), 'pri') : null] });
+  }
+  steps.push({ state: pub ? 'done' : ready ? 'now' : 'next', title: 'Publicar os resultados',
+    text: pub ? 'Publicados: todos veem as decisões e os comentários de todos, e as decisões estão travadas.'
+      : ready ? 'Tudo decidido. Ao publicar, cada revisor passa a ver as decisões e os comentários dos outros, e as decisões travam.'
+      : 'Libera quando a triagem e os desempates terminarem. Antes disso, cada revisor vê só as próprias decisões.',
+    acts: [pub ? fbtn('Desfazer publicação', () => setPublished(true), 'quiet') : fbtn(ready ? 'Publicar resultados' : 'Publicar mesmo assim', () => setPublished(false), ready ? 'pri' : 'quiet')] });
+  steps.push({ state: !pub ? 'next' : c.maybe ? 'now' : 'done', title: 'Decidir os talvez em colegiado',
+    text: !c.maybeAll ? (pub ? 'Nenhum artigo ficou em dúvida.' : 'Nenhum artigo em dúvida até agora.')
+      : !pub ? t('{n} até agora. Depois de publicar, decida em colegiado se cada um vai para a {etapa}.', { n: plural(c.maybeAll, 'artigo em dúvida', 'artigos em dúvida'), etapa: nx })
+      : c.maybe ? t('{n} decisão: no próprio artigo, envie ou não cada um para a {etapa}.', { n: plural(c.maybe, 'artigo em dúvida aguarda', 'artigos em dúvida aguardam'), etapa: nx })
+      : t('Os {n} em dúvida já foram decididos.', { n: c.maybeAll }),
+    acts: [pub && c.maybe ? fbtn('Ver os em dúvida', () => goPending({ next: 'maybe' }), 'pri') : null] });
+  steps.push({ state: pub && !c.maybe ? 'now' : 'next', title: t('Iniciar a {etapa}', { etapa: nx }),
+    text: t('{n} para a {etapa}: os incluídos, mais os enviados um a um.', { n: plural(c.next.articles, 'artigo vai', 'artigos vão'), etapa: nx }) + (pub ? '' : ' ' + t('Libera depois de publicar.')),
+    acts: [pub && S.rb.next ? fbtn(t('Iniciar {etapa}', { etapa: nx }), () => startStage(S.rb.next), c.maybe ? '' : 'pri', { disabled: !c.next.articles }) : null] });
+  return steps;
+}
+
 async function viewConfig(main) {
   const rev = S.rb.review;
   const name = el('input', { type: 'text', maxlength: '200', value: rev.name });
@@ -1492,22 +1589,6 @@ async function viewConfig(main) {
       try { await api(R(), { method: 'PATCH', body: { name: name.value, description: desc.value } }); S.rb.review.name = name.value.trim(); S.rb.review.description = desc.value.trim(); toast('Revisão atualizada.'); render(); }
       catch (e) { toast(e.message, true); }
     } }, 'Salvar')));
-
-  const pub = el('div', { class: 'panel' });
-  const drawPub = () => {
-    const on = S.rb.review.published;
-    pub.replaceChildren(el('h2', { class: 'sec' }, curStage() > 1 ? t('Publicação dos resultados da {etapa}', { etapa: stageLabel(curStage()) }) : 'Publicação dos resultados'),
-      el('p', null, 'Situação: ', el('span', { class: 'stat ' + (on ? 'on' : 'off') }, on ? 'Publicado' : 'Não publicado')),
-      el('p', { class: 'meta' }, on ? 'Todos os revisores veem decisões, códigos, comentários e a situação final de cada artigo. As decisões estão travadas: ninguém altera, nem o administrador, até desfazer a publicação.' : 'Cada revisor vê somente as próprias decisões e comentários. Administradores e visualizadores veem tudo.'),
-      el('button', { class: 'btn ' + (on ? '' : 'pri'), type: 'button', onclick: async () => {
-        if (!(await confirmDlg(on ? 'Desfazer publicação' : 'Publicar resultados',
-          on ? 'Os revisores voltarão a ver apenas o que escolheram. Confirmar?' : 'A partir de agora todos os revisores poderão ver as decisões e comentários uns dos outros, e ninguém poderá alterar as decisões, nem você, até desfazer a publicação. Confirmar?', on ? 'Despublicar' : 'Publicar'))) return;
-        try { await api(R(), { method: 'PATCH', body: { published: !on } }); await reloadReview(); toast(on ? 'Publicação desfeita.' : 'Resultados publicados.'); render(); }
-        catch (e) { toast(e.message, true); }
-      } }, on ? 'Desfazer publicação' : 'Publicar para todos'));
-  };
-  drawPub();
-  if (curStage() === SYNTH) pub.replaceChildren(el('h2', { class: 'sec' }, 'Publicação dos resultados'), el('p', { class: 'meta' }, 'Na síntese não há decisões a publicar: todos já veem os comentários e as anotações de todos.'));
 
   const people = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Pessoas'), el('p', { class: 'meta' }, 'Carregando…'));
   const ce = criteriaEditor(S.rb.criteria);
@@ -1527,19 +1608,8 @@ async function viewConfig(main) {
   const exp = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Exportação'),
     el('div', { class: 'row' }, csvBtns, el('a', { class: 'btn', href: R('/export/log.csv'), download: '' }, 'Baixar log da revisão (CSV)')),
     el('p', { class: 'meta' }, 'Uma linha por artigo, com a decisão e os códigos de cada revisor e a situação final.'));
-  const stg = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Etapas'),
-    el('ul', { class: 'stagelist' }, (S.rb.stages || []).map(st => el('li', null, el('b', null, stageLabel(st.num)), el('span', null, plural(st.articles, 'artigo', 'artigos')),
-      el('span', { class: 'stat ' + (st.num < curStage() ? 'on' : st.published ? 'on' : 'off') }, st.num < curStage() ? 'Encerrada' : st.published ? 'Em andamento, publicada' : 'Em andamento')))),
-    S.rb.next ? [el('p', null, t('{etapa}: {n}.', { etapa: stageLabel(S.rb.next.num), n: plural(S.rb.next.articles, 'artigo vai passar', 'artigos vão passar') }),
-      ' ', t('Passam sozinhos só os incluídos. Os em dúvida (talvez) entram um a um, depois de decididos em colegiado: use o botão no próprio artigo, na Triagem (filtro "Próxima etapa").')),
-      rev.published ? el('button', { class: 'btn pri', type: 'button', disabled: !S.rb.next.articles, onclick: () => startStage(S.rb.next) }, t('Iniciar {etapa}', { etapa: stageLabel(S.rb.next.num) }))
-        : el('p', { class: 'meta' }, 'Para iniciar a próxima etapa, publique antes os resultados desta (abaixo).')] : null,
-    curStage() > 1 ? el('button', { class: 'btn quiet', type: 'button', onclick: async () => {
-      if (!(await confirmDlg(t('Desfazer o início da {etapa}', { etapa: stageLabel(curStage()) }), 'A revisão volta para a etapa anterior, que continua publicada. Só funciona enquanto a etapa atual não tiver decisões nem comentários.', 'Desfazer'))) return;
-      try { await api(R('/stages/' + curStage()), { method: 'DELETE' }); S.stage = curStage() - 1; await reloadReview(); toast('Início da etapa desfeito.'); render(); } catch (e) { toast(e.message, true); }
-    } }, t('Desfazer o início da {etapa}', { etapa: stageLabel(curStage()) })) : null);
   const keys = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Chaves de API para buscar resumos'), el('p', { class: 'meta' }, 'Carregando…'));
-  main.append(about, people, crit, keys, pub, stg, exp);
+  main.append(about, people, crit, keys, exp);
   drawPeople(people);
   drawKeys(keys);
 }

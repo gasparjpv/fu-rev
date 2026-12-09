@@ -662,6 +662,11 @@ test('pendências: cada um vê só as suas; o revisor comum nunca vê desempates
   pj = await P(j);
   assert.deepEqual(kinds(pj), [], 'admin já decidiu tudo e a etapa ainda não pode ser publicada');
   assert.deepEqual(pj.people.map(u => [u.name, u.tiebreaker, u.n]), [['Artur', true, 1]]);
+  // Aba Etapas (só admin): os números de cada passo do fluxo.
+  assert.equal((await d.req('GET', R + '/flow')).status, 403);
+  let fl = (await j.req('GET', R + '/flow')).json;
+  assert.deepEqual([fl.stage, fl.published, fl.cur.total, fl.cur.open, fl.cur.waitTb, fl.cur.doneTb, fl.cur.maybeAll, fl.cur.pdf], [1, false, 3, 0, 1, 0, 1, null]);
+  assert.deepEqual(fl.cur.people.map(p => [p.name, p.done, p.total]), [['João', 3, 3], ['Daniel', 3, 3], ['Artur', 0, 1]]);
   // Ver como: exatamente as pendências da outra pessoa.
   assert.deepEqual(kinds(await P(j, { 'X-View-As': String(art) })), [['tiebreak', 1]]);
   const vd = await P(j, { 'X-View-As': String(dan) });
@@ -686,6 +691,8 @@ test('pendências: cada um vê só as suas; o revisor comum nunca vê desempates
   assert.deepEqual(kinds(await P(d)), [['mine', 2]], 'PDF é tarefa do admin');
   assert.equal((await j.req('PUT', '/api/articles/' + ids[0] + '/pdf', { name: 'a.pdf', data: PDF_MIN.toString('base64') })).status, 200);
   assert.deepEqual(kinds(await P(j)), [['mine', 2], ['nopdf', 1]]);
+  fl = (await j.req('GET', R + '/flow')).json;
+  assert.deepEqual([fl.stage, fl.cur.total, fl.cur.open, fl.cur.pdf, fl.cur.next], [2, 2, 2, { have: 1, missing: 1, na: 0 }, { num: 3, articles: 0 }]);
   assert.equal((await j.req('DELETE', R, { confirm: 'Pendências' })).status, 200);
 });
 

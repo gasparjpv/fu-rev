@@ -194,6 +194,31 @@ const pendingTiebreaks = (rid, stage) => [...stageStatuses(rid, stage, stageMemb
 // Segue a visibilidade: o revisor comum nunca recebe contagem de desempates (revelaria as divergências);
 // o revisor de desempate vê a própria fila; o admin vê as suas e o andamento de cada pessoa.
 const MAYBE_ST = new Set(['duvida_consenso', 'talvez_desempate']);
+const decidedBy = (rid, uid, stage, ids) => db.prepare('SELECT d.article_id FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.user_id=? AND d.stage=?')
+  .all(rid, uid, stage).filter(d => ids.has(d.article_id)).length;
+// Números da etapa atual para a aba Etapas (admin): o fluxo passo a passo, do PDF ao início da etapa seguinte.
+function flowOf(ax) {
+  const r = ax.r, rid = r.id, stage = r.stage;
+  if (stage >= SYNTH) return { stage, published: !!r.published, cur: null };
+  const ids = toScreen(rid, stage) || new Set(db.prepare('SELECT id FROM articles WHERE review_id=? AND dup_of IS NULL').all(rid).map(a => a.id));
+  const st = stageStatuses(rid, stage, ids), vals = [...st.values()];
+  const count = (f) => vals.filter(f).length;
+  const picks = picksOf(rid, stage + 1);
+  const waitTb = count(s => s === 'aguardando_desempate'), doneTb = count(s => s.endsWith('_desempate') && s !== 'aguardando_desempate');
+  const cur = {
+    total: ids.size, open: count(s => s === 'pendente' || s === 'aguardando_revisor'), waitTb, doneTb,
+    included: count(s => PASS.has(s)), excluded: count(s => s.startsWith('excluido')), maybeAll: count(s => MAYBE_ST.has(s)),
+    maybe: [...st].filter(([id, s]) => MAYBE_ST.has(s) && !picks.has(id)).length,
+    people: screeners(rid).map(s => ({ id: s.id, name: s.name, tiebreaker: s.tiebreaker, done: s.tiebreaker ? doneTb : decidedBy(rid, s.id, stage, ids), total: s.tiebreaker ? waitTb + doneTb : ids.size })),
+    pdf: null, next: { num: stage + 1, articles: stageCount(rid, stage + 1) },
+  };
+  if (stage >= 2) {
+    const have = new Set(db.prepare('SELECT article_id FROM article_pdfs WHERE review_id=?').all(rid).map(p => p.article_id));
+    const withPdf = [...ids].filter(id => have.has(id)).length;
+    cur.pdf = { have: withPdf, missing: ids.size - withPdf, na: notRetrieved(rid, stage).size };
+  }
+  return { stage, published: !!r.published, cur };
+}
 const OPEN_ST = new Set(['pendente', 'aguardando_revisor', 'aguardando_desempate']);
 function pendingOf(ax, user) {
   const r = ax.r, rid = r.id, stage = r.stage, items = [], people = [];
@@ -201,8 +226,7 @@ function pendingOf(ax, user) {
   const ids = toScreen(rid, stage) || new Set(db.prepare('SELECT id FROM articles WHERE review_id=? AND dup_of IS NULL').all(rid).map(a => a.id));
   const st = stageStatuses(rid, stage, ids);
   const waitTb = [...st.values()].filter(s => s === 'aguardando_desempate').length;
-  const decided = (uid) => db.prepare('SELECT d.article_id FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.user_id=? AND d.stage=?')
-    .all(rid, uid, stage).filter(d => ids.has(d.article_id)).length;
+  const decided = (uid) => decidedBy(rid, uid, stage, ids);
   const scr = screeners(rid);
   // Depois de publicar, as decisões travam: não há o que decidir.
   if (ax.canScreen && !r.published) {
@@ -548,6 +572,7 @@ route('GET', `/api/reviews/${ID}`, { auth: true }, (c) => {
   };
 });
 
+route('GET', `/api/reviews/${ID}/flow`, { auth: true }, (c) => { const ax = access(c.user, Number(c.params[0])); needAdmin(ax); return flowOf(ax); });
 route('GET', `/api/reviews/${ID}/pending`, { auth: true }, (c) => pendingOf(access(c.user, Number(c.params[0])), c.user));
 
 route('PATCH', `/api/reviews/${ID}`, { auth: true }, (c) => {
