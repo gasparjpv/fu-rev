@@ -1,0 +1,12 @@
+# Complemento para publicar pelo Cloudflare Tunnel: liga o container à rede onde roda o cloudflared,
+# para que o túnel o alcance pelo nome (Service no Cloudflare: http://triagem:3000).
+# Uso: docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d --build
+# No Portainer (stack pelo Git): Compose path = docker-compose.yml; Additional paths = docker-compose.tunnel.yml.
+# TUNNEL_NETWORK muda o nome da rede (padrão: portainer_default).
+services:
+  triagem:
+    networks: [default, tunel]
+networks:
+  tunel:
+    external: true
+    name: ${TUNNEL_NETWORK:-portainer_default}

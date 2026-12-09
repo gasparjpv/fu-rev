@@ -1,7 +1,7 @@
 # Triagem · Revisão sistemática (review-funnel)
 
 Sistema próprio para a triagem de títulos e resumos, com login, tela de administração,
-log de alterações e identidade visual da Faculdade de Tecnologia (FT/Unicamp): logo oficial, fonte REM e cores da marca, tudo servido localmente. Node 22 + SQLite, **sem dependências externas** (nada de `npm install`).
+log de alterações e identidade visual da Faculdade de Tecnologia (FT/Unicamp): logo oficial, fontes Literata e Atkinson Hyperlegible Next e cores da marca, tudo servido localmente. Node 22 + SQLite, **sem dependências externas** (nada de `npm install`).
 
 ## Subir
 
@@ -15,6 +15,15 @@ O serviço escuta só em `127.0.0.1:3000`. Para expor ao exterior, aponte um tú
 com HTTPS para essa porta (por exemplo Cloudflare Tunnel: `cloudflared tunnel --url http://localhost:3000`,
 ou um hostname público apontando para `http://localhost:3000`). Mantenha `COOKIE_SECURE=true` e `TRUST_PROXY=true`.
 Para testar em `http://localhost` no Safari, use `COOKIE_SECURE=false`.
+
+Se o `cloudflared` roda em um container, ligue o sistema à rede dele com `docker-compose.tunnel.yml`
+(rede `portainer_default` por padrão; mude com `TUNNEL_NETWORK`) e use `http://triagem:3000` como Service no Cloudflare:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d --build
+```
+
+No Portainer, com o stack vindo do Git: *Compose path* `docker-compose.yml` e, em *Additional paths*, `docker-compose.tunnel.yml`.
 
 ## Revisões, papéis e contas
 
