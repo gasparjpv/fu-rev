@@ -1278,8 +1278,16 @@ async function viewUsers(main) {
     main.replaceChildren(); viewUsers(main);
   };
   const rows = data.users.map(u => {
-    const nm = el('input', { type: 'text', value: u.name, 'aria-label': 'Nome', maxlength: '80' });
-    nm.addEventListener('change', () => patch(u.id, { name: nm.value }));
+    const rn = el('button', { class: 'btn sm', type: 'button', onclick: async () => {
+      const nm = el('input', { type: 'text', value: u.name, maxlength: '80', autocomplete: 'off' });
+      const login = el('input', { type: 'text', value: u.username, readonly: '', tabindex: '-1' });
+      const ok = await dialog(t('Editar nome de {nome}', { nome: u.name }), [field('Usuário', login, 'O usuário de acesso não muda.'), field('Nome', nm)], [{ label: 'Cancelar', value: false }, { label: 'Salvar', value: true, cls: 'pri' }]);
+      const v = nm.value.trim();
+      if (!ok || v === u.name) return;
+      if (!v) { toast(t('Informe um nome.'), true); return; }
+      await patch(u.id, { name: v }, 'Nome atualizado.');
+      if (u.id === S.user.id) { S.user.name = v; render(); }
+    } }, 'Editar nome');
     const ms = el('input', { type: 'checkbox', 'aria-label': 'Admin master' }); ms.checked = u.master; ms.addEventListener('change', () => patch(u.id, { master: ms.checked }));
     const ac = el('input', { type: 'checkbox', 'aria-label': 'Ativa' }); ac.checked = u.active; ac.addEventListener('change', () => patch(u.id, { active: ac.checked }));
     const rs = el('button', { class: 'btn sm', type: 'button', onclick: async () => {
@@ -1287,9 +1295,9 @@ async function viewUsers(main) {
       const ok = await dialog(t('Redefinir senha de {nome}', { nome: u.name }), [field('Nova senha', pw, 'Anote e envie à pessoa; no próximo acesso, ela terá de criar uma senha própria.')], [{ label: 'Cancelar', value: false }, { label: 'Redefinir', value: true, cls: 'pri' }]);
       if (ok) patch(u.id, { password: pw.value }, 'Senha redefinida. As sessões dessa pessoa foram encerradas.');
     } }, 'Redefinir senha');
-    return el('tr', null, el('td', null, nm, el('div', { class: 'meta' }, u.username)), el('td', null, ms), el('td', null, ac),
+    return el('tr', null, el('td', null, el('div', null, u.name), el('div', { class: 'meta' }, u.username)), el('td', null, ms), el('td', null, ac),
       el('td', null, u.reviews.length ? u.reviews.map(r => el('div', { class: 'meta' }, el('a', { href: '#/r/' + r.id + '/triagem' }, r.name), ' (' + t(ROLE[r.role]).toLowerCase() + ')')) : el('span', { class: 'meta' }, 'Nenhuma')),
-      el('td', null, rs));
+      el('td', null, el('div', { class: 'row' }, rn, rs)));
   });
   const nu = { username: el('input', { type: 'text', autocapitalize: 'none', maxlength: '32' }), name: el('input', { type: 'text', maxlength: '80' }), password: el('input', { type: 'text', value: randomPw(), autocomplete: 'off' }), master: el('input', { type: 'checkbox', id: 'nms' }) };
   const create = el('button', { class: 'btn pri', type: 'button', onclick: async () => {
