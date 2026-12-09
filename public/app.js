@@ -527,10 +527,17 @@ function viewNew(main) {
     if (!copy.value) return;
     try { ce.set((await api('/api/reviews/' + copy.value)).criteria); toast('Critérios copiados. Ajuste o que precisar.'); } catch (e) { toast(e.message, true); }
   });
+  const kp = newKeysPanel();
   const btn = el('button', { class: 'btn pri', type: 'button', onclick: async () => {
+    const k = kp.value();
+    if (!k.covered.length && !(await dialog('Criar sem chaves de API?', [
+      el('p', null, 'Nenhuma chave foi informada e o servidor também não tem chaves configuradas.'),
+      el('p', null, 'Os resumos que faltarem nos arquivos .bib ainda serão buscados pelo DOI, mas com os limites públicos de cada base, que são bem menores. Em revisões grandes, parte dos resumos pode não chegar e terá de ser buscada de novo depois.'),
+      el('p', { class: 'meta' }, 'Você pode cadastrar as chaves a qualquer momento em Configuração.')],
+      [{ label: 'Voltar e preencher', value: false }, { label: 'Criar sem chaves', value: true, cls: 'pri' }]))) { kp.focus(); return; }
     btn.disabled = true;
     try {
-      const r = await api('/api/reviews', { method: 'POST', body: { name: name.value, description: desc.value, screens: scr.checked, criteria: ce.get() } });
+      const r = await api('/api/reviews', { method: 'POST', body: { name: name.value, description: desc.value, screens: scr.checked, criteria: ce.get(), keys: k.keys, keysFrom: k.from || undefined } });
       S.reviews = (await api('/api/reviews')).reviews;
       toast('Revisão criada.'); go('#/r/' + r.id + '/artigos');
     } catch (e) { toast(e.message, true); btn.disabled = false; }
@@ -543,8 +550,54 @@ function viewNew(main) {
     el('div', { class: 'panel' }, el('div', { class: 'sechead' }, el('h2', { class: 'sec' }, 'Critérios de elegibilidade'), copy ? el('div', { class: 'f' }, el('label', null, 'Copiar de outra revisão'), copy) : null),
       el('p', { class: 'meta' }, 'O texto curto aparece nos botões da triagem. O texto do protocolo aparece ao passar o mouse e na legenda. Dá para editar depois, em Configuração.'),
       ce.node),
+    kp.node,
     el('div', { class: 'row end' }, el('a', { class: 'btn', href: '#/' }, 'Cancelar'), btn));
   name.focus();
+}
+// Chaves de API na criação da revisão: digitar agora, copiar de outra revisão ou seguir sem.
+function newKeysPanel() {
+  const inputs = {}, node = el('div', { class: 'panel' });
+  let src = { server: [], reviews: [] }, from = '';
+  const draw = () => {
+    const server = new Set(src.server.filter(x => x.server).map(x => x.provider));
+    const copyRev = src.reviews.find(r => String(r.id) === from);
+    const pick = src.reviews.length ? el('select', { 'aria-label': 'Usar as chaves de outra revisão' },
+      el('option', { value: '' }, 'Não, vou informar agora'), src.reviews.map(r => el('option', { value: r.id }, r.name))) : null;
+    if (pick) { pick.value = from; pick.addEventListener('change', () => { from = pick.value; draw(); }); }
+    const rows = Object.entries(KEY_INFO).map(([p, info]) => {
+      const isMail = info.type === 'email';
+      const inp = inputs[p] || (inputs[p] = el('input', { type: info.type, id: 'nk-' + p, autocomplete: isMail ? 'off' : 'new-password', 'data-1p-ignore': '', 'data-lpignore': 'true', spellcheck: 'false', autocapitalize: 'none', maxlength: '254',
+        placeholder: isMail ? 'E-mail de contato' : 'Cole a chave aqui' }));
+      const copied = copyRev && copyRev.providers.includes(p);
+      const stat = copied ? el('span', { class: 'stat on' }, t('Copiada de {r}', { r: copyRev.name }))
+        : server.has(p) ? el('span', { class: 'stat on' }, 'O servidor já tem uma') : el('span', { class: 'stat off' }, 'Opcional');
+      return el('li', { class: 'keyrow' },
+        el('div', { class: 'keyhead' }, el('h3', null, info.name), stat),
+        el('p', null, info.text),
+        el('p', { class: 'keylink' }, el('a', { href: info.url, target: '_blank', rel: 'noopener noreferrer' }, info.link), el('span', { class: 'meta' }, ' ' + new URL(info.url).host)),
+        el('label', { class: 'sr', for: 'nk-' + p }, isMail ? t('E-mail de contato do {nome}', { nome: info.name }) : t('Chave do {nome}', { nome: info.name })),
+        copied ? el('p', { class: 'meta' }, 'Para usar outra, cole aqui; a digitada vale no lugar da copiada.') : null,
+        el('form', { class: 'keyform', autocomplete: 'off', onsubmit: (e) => e.preventDefault() }, inp));
+    });
+    put(node, el('h2', { class: 'sec' }, 'Chaves de API para buscar resumos'),
+      el('p', null, 'Quando um artigo chega sem resumo no .bib, o sistema procura pelo DOI em quatro bases públicas: OpenAlex, PubMed, Semantic Scholar e Crossref. Todas funcionam sem chave, mas com limites menores; com chave, as buscas falham bem menos. Nenhuma é obrigatória, e dá para mudar depois em Configuração.'),
+      pick ? el('div', { class: 'f' }, el('label', null, 'Usar as chaves de outra revisão'), pick) : null,
+      el('ul', { class: 'keylist' }, rows),
+      el('p', { class: 'meta' }, 'As chaves ficam guardadas cifradas no servidor e nunca voltam para o navegador.'));
+  };
+  api('/api/apikeys/sources').then(r => { src = r; draw(); }).catch(() => draw());
+  draw();
+  return {
+    node,
+    focus: () => { node.scrollIntoView({ behavior: 'smooth', block: 'start' }); const f = Object.values(inputs)[0]; if (f) f.focus({ preventScroll: true }); },
+    value: () => {
+      const keys = {};
+      for (const [p, i] of Object.entries(inputs)) if (i.value.trim()) keys[p] = i.value.trim();
+      const copyRev = src.reviews.find(r => String(r.id) === from);
+      const covered = new Set([...Object.keys(keys), ...(copyRev ? copyRev.providers : []), ...src.server.filter(x => x.server).map(x => x.provider)]);
+      return { keys, from, covered: [...covered] };
+    },
+  };
 }
 
 /* ---------- triagem ---------- */

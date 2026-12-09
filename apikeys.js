@@ -117,6 +117,18 @@ function keysFor(rid) {
   return out;
 }
 
+// Copia as chaves de uma revisão para outra (decifra e cifra de novo, porque o valor cifrado é preso à revisão).
+function copy(fromRid, toRid, userId) {
+  const changes = {};
+  for (const r of db.prepare('SELECT provider,enc FROM review_keys WHERE review_id=?').all(fromRid)) {
+    try { changes[r.provider] = decrypt(fromRid, r.provider, r.enc); } catch { /* chave ilegível: fica de fora */ }
+  }
+  return save(toRid, userId, changes);
+}
+// Quais bases têm chave no servidor (variáveis de ambiente), sem os valores.
+const serverStatus = () => PROVIDERS.map(p => ({ provider: p, server: !!ENV_KEYS[p] }));
+const providersOf = (rid) => db.prepare('SELECT provider FROM review_keys WHERE review_id=?').all(rid).map(r => r.provider);
+
 const removeReview = (rid) => db.prepare('DELETE FROM review_keys WHERE review_id=?').run(rid);
 
-module.exports = { PROVIDERS, status, save, keysFor, removeReview, encrypt, decrypt };
+module.exports = { PROVIDERS, status, save, copy, serverStatus, providersOf, keysFor, removeReview, encrypt, decrypt };

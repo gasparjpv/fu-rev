@@ -377,6 +377,26 @@ test('chaves de API: só o admin grava, ficam cifradas e nunca voltam ao navegad
   assert.equal(rm.keys.find(k => k.provider === 'openalex').set, false);
 });
 
+test('nova revisão: chaves digitadas ou copiadas de outra revisão que a pessoa administra', async () => {
+  const j = await as('joao'), d = await as('daniel');
+  assert.equal((await j.req('PUT', R1 + '/apikeys', { keys: { ncbi: 'ncbi-key-12345678' } })).status, 200);
+  const src = (await j.req('GET', '/api/apikeys/sources')).json;
+  assert.deepEqual(src.server.map(x => x.provider), ['openalex', 'ncbi', 's2', 'crossrefMailto']);
+  assert.ok(src.reviews.find(r => r.id === 1).providers.includes('ncbi'));
+  assert.ok(!JSON.stringify(src).includes('ncbi-key-12345678'), 'sem valores');
+  assert.ok(!(await d.req('GET', '/api/apikeys/sources')).json.reviews.some(r => r.id === 1), 'só revisões que a pessoa administra');
+  const c = await j.req('POST', '/api/reviews', { name: 'Com chaves', keys: { s2: 's2-key-12345678', openalex: '' }, keysFrom: 1 });
+  assert.equal(c.status, 200);
+  const st = Object.fromEntries((await j.req('GET', '/api/reviews/' + c.json.id + '/apikeys')).json.keys.map(k => [k.provider, k.set]));
+  assert.deepEqual(st, { openalex: false, ncbi: true, s2: true, crossrefMailto: true });
+  const names = async (u) => (await u.req('GET', '/api/bootstrap')).json.reviews.map(r => r.name);
+  assert.equal((await j.req('POST', '/api/reviews', { name: 'Chave ruim', keys: { crossrefMailto: 'nao-e-email' } })).status, 400);
+  assert.ok(!(await names(j)).includes('Chave ruim'), 'chave inválida desfaz a criação');
+  assert.equal((await d.req('POST', '/api/reviews', { name: 'Copiando de fora', keysFrom: 1 })).status, 403);
+  assert.ok(!(await names(d)).includes('Copiando de fora'), 'não copia de revisão que não administra');
+  assert.equal((await j.req('DELETE', '/api/reviews/' + c.json.id, { confirm: 'Com chaves' })).status, 200);
+});
+
 test('acessos: admin da revisão vê só as pessoas dela; admin master vê todas as contas', async () => {
   const d = await as('daniel'); const j = await as('joao'); const a = await as('artur');
   const rid = (await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.name === 'Revisão do Daniel').id;

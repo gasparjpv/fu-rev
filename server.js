@@ -391,8 +391,27 @@ route('POST', '/api/reviews', { auth: true }, (c) => {
     db.prepare("INSERT INTO members(review_id,user_id,role,tiebreaker,screens,added_at) VALUES(?,?,'admin',0,?,?)").run(rid, c.user.id, c.body.screens === false ? 0 : 1, now());
     const cr = applyCriteria(rid, c.body.criteria || []);
     addLog({ actor: c.user.id, review: rid, action: 'revisao_criada', detail: { nome: name, criterios: cr.added } });
+    // Chaves de API já na criação: copiadas de outra revisão que a pessoa administra e/ou digitadas agora.
+    // Chave inválida desfaz a criação inteira (estamos dentro da transação).
+    const set = new Set();
+    const from = Number(c.body.keysFrom);
+    if (from) {
+      const fx = access(c.user, from); needAdmin(fx);
+      apiKeys.copy(from, rid, c.user.id).set.forEach(p => set.add(p));
+    }
+    if (c.body.keys && typeof c.body.keys === 'object' && !Array.isArray(c.body.keys)) {
+      const typed = Object.fromEntries(Object.entries(c.body.keys).filter(([, v]) => typeof v === 'string' && v.trim()));
+      try { apiKeys.save(rid, c.user.id, typed).set.forEach(p => set.add(p)); }
+      catch (e) { if (e.status === 400) throw bad(e.message); throw e; }
+    }
+    if (set.size) addLog({ actor: c.user.id, review: rid, action: 'chaves_api', detail: { gravadas: [...set], removidas: [], copiadas_de: from || undefined } });
     return { id: rid };
   });
+});
+// Para a tela de nova revisão: bases com chave no servidor e revisões (que a pessoa administra) com chaves para copiar.
+route('GET', '/api/apikeys/sources', { auth: true }, (c) => {
+  const revs = listReviews(c.user).filter(r => { try { return access(c.user, r.id).canAdmin; } catch { return false; } });
+  return { server: apiKeys.serverStatus(), reviews: revs.map(r => ({ id: r.id, name: r.name, providers: apiKeys.providersOf(r.id) })).filter(r => r.providers.length) };
 });
 
 route('GET', `/api/reviews/${ID}`, { auth: true }, (c) => {
