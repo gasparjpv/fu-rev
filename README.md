@@ -69,10 +69,11 @@ Quando um artigo não tem resumo, o administrador pode buscá-lo pelo DOI no pr�
 | Administrador e visualizador | tudo sempre | tudo |
 
 - Situação final: consenso entre os revisores comuns; havendo divergência, vale a decisão de quem é de desempate.
+- **Pendências:** o botão no topo da revisão mostra o que falta do lado de cada um na etapa atual (decisões, desempates; para o admin, PDFs, talvez a decidir, publicação e andamento dos revisores), com link para a triagem já filtrada. Segue as mesmas regras de visibilidade, inclusive no "Ver como".
 - O servidor aplica as regras de visibilidade: o que não pode ser visto nem sai pela API. Quem não participa de uma revisão recebe "não encontrada".
 
 Etapas: **1. Título e resumo** → **2. Texto completo** (PDFs, leitor com anotações, "texto completo não obtido") → **3. Síntese**.
-Só o administrador publica uma etapa e envia os artigos para a seguinte. Na síntese não há decisões: todos veem
+Só o administrador publica uma etapa e envia os artigos para a seguinte, pela aba **Etapas**: um fluxo passo a passo que marca o que já foi feito, destaca o que falta agora (com o botão certo) e diz o que libera os passos seguintes. Na síntese não há decisões: todos veem
 os comentários e anotações de todos, e o painel gera o pacote LaTeX (`main.tex` do modelo escolhido, `referencias.bib`
 e uma seção "Rascunho da triagem" em azul-claro com PRISMA, comentários e trechos citados) para abrir no Overleaf ou baixar em .zip.
 
