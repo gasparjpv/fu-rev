@@ -83,6 +83,21 @@ function randomPw() {
 }
 // replaceChildren sem nulos nem listas aninhadas.
 const put = (node, ...kids) => node.replaceChildren(...kids.flat(Infinity).filter(x => x != null && x !== false));
+// Campo de senha com botão para mostrar ou ocultar o que foi digitado.
+function pwInput(attrs) {
+  const input = el('input', { type: 'password', spellcheck: 'false', autocapitalize: 'none', ...attrs });
+  const eye = el('button', { type: 'button', class: 'pweye' });
+  const draw = () => {
+    const shown = input.type === 'text', label = shown ? t('Ocultar senha') : t('Mostrar senha');
+    eye.setAttribute('aria-label', label); eye.title = label; eye.setAttribute('aria-pressed', String(shown));
+    eye.replaceChildren(svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' },
+      svg('path', { d: 'M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z' }), svg('circle', { cx: '12', cy: '12', r: '3' }),
+      shown ? svg('path', { d: 'M4 4l16 16' }) : null));
+  };
+  eye.addEventListener('click', () => { input.type = input.type === 'password' ? 'text' : 'password'; draw(); input.focus(); });
+  draw();
+  return { input, node: el('span', { class: 'pwwrap' }, input, eye) };
+}
 const field = (label, input, hint) => el('div', { class: 'fld' }, el('label', null, label, input), hint ? el('small', null, hint) : null);
 
 // Símbolo da Unicamp e logo da Faculdade de Tecnologia; versões negativas no tema escuro (o CSS mostra só a do tema atual).
@@ -206,6 +221,8 @@ const acting = () => S.targetId !== self();
 const editable = () => S.rb.screeners.includes(S.targetId);
 // Pode decidir, comentar e buscar resumo: nunca durante o "Ver como".
 const canWrite = () => !viewing() && editable();
+// Decidir: além de poder escrever, a revisão não pode estar publicada (publicada = decisões travadas).
+const canDecide = () => canWrite() && !S.rb.review.published;
 const showOthers = () => S.rb.seesAll && (S.rb.review.published || !me().canAdmin || S.f.reveal || !editable());
 const R = (p = '') => '/api/reviews/' + S.rid + p;
 const roleLabel = () => roleLabelOf(me());
@@ -220,12 +237,12 @@ const roleLabelOf = (m) => {
 function renderLogin(msg) {
   const app = $('#app');
   const u = el('input', { type: 'text', id: 'lu', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true });
-  const p = el('input', { type: 'password', id: 'lp', autocomplete: 'current-password', required: true });
+  const pw = pwInput({ id: 'lp', autocomplete: 'current-password', required: true }), p = pw.input;
   const err = el('div', { class: 'err', role: 'alert' }, msg || '');
   const form = el('form', { class: 'loginbox' },
     el('div', { class: 'loginlang' }, el('div', { class: 'prefs' }, langSwitch(), themeSwitch())),
     el('h2', null, 'Entrar'),
-    el('label', { for: 'lu' }, 'Usuário'), u, el('label', { for: 'lp' }, 'Senha'), p,
+    el('label', { for: 'lu' }, 'Usuário'), u, el('label', { for: 'lp' }, 'Senha'), pw.node,
     el('button', { class: 'btn pri', type: 'submit' }, 'Entrar'), err);
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); err.textContent = '';
@@ -368,19 +385,45 @@ function banner() {
   if (acting()) { msg = [el('b', null, t('Atuando em nome de {nome}.', { nome: userName(S.targetId) })), ' As alterações ficam no log com o seu nome e o dele.']; cls += ' act'; }
   else if (me().role === 'viewer') { msg = [el('b', null, 'Modo de visualização:'), ' você acompanha as decisões e os comentários de todos os revisores, sem alterar nada.']; cls += ' view'; }
   else if (me().canAdmin && !me().canScreen) msg = [el('b', null, 'Você administra esta revisão sem fazer triagem.'), ' Vê tudo; para decidir em nome de alguém, use "Atuar em nome de".'];
-  else if (pub) msg = [el('b', null, 'Resultados publicados:'), ' todos veem as decisões e comentários dos demais.'];
+  else if (pub) msg = [el('b', null, 'Resultados publicados:'), ' todos veem as decisões e comentários dos demais, e as decisões estão travadas.'];
   else if (me().canAdmin) msg = [el('b', null, 'Resultados não publicados:'), ' os revisores veem apenas o que eles mesmos escolheram. Você enxerga tudo.'];
   else msg = [el('b', null, 'Resultados ainda não publicados:'), ' você vê apenas as suas próprias decisões e comentários.'];
   return el('div', { class: cls }, el('div', { class: 'wrap' }, msg));
 }
 async function logout() { try { await api('/api/logout', { method: 'POST', body: {} }); } catch { /* */ } S.user = null; S.rb = null; S.rid = null; renderLogin(); }
-async function changePassword() {
-  const cur = el('input', { type: 'password', autocomplete: 'current-password' });
-  const nw = el('input', { type: 'password', autocomplete: 'new-password' });
-  const r = await dialog('Alterar senha', [field('Senha atual', cur), field('Nova senha', nw, 'Mínimo de 8 caracteres.')],
-    [{ label: 'Cancelar', value: false }, { label: 'Salvar', value: true, cls: 'pri' }]);
-  if (!r) return;
-  try { await api('/api/me/password', { method: 'POST', body: { current: cur.value, new: nw.value } }); toast('Senha alterada.'); } catch (e) { toast(e.message, true); }
+// Trocar a própria senha. Erro: o diálogo continua aberto, com a mensagem, para corrigir.
+// Sucesso: avisa e, no OK, volta ao login (o servidor encerra as sessões; entra-se com a senha nova).
+function changePassword() {
+  const d = $('#dlg');
+  const cur = pwInput({ autocomplete: 'current-password' }), nw = pwInput({ autocomplete: 'new-password' }), nw2 = pwInput({ autocomplete: 'new-password' });
+  const err = el('p', { class: 'err', role: 'alert' });
+  const save = el('button', { class: 'btn pri', type: 'submit' }, 'Salvar');
+  const fail = (msg, input) => { err.textContent = msg; save.disabled = false; input.focus(); input.select(); };
+  const form = el('form', { class: 'pwform', novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    err.textContent = '';
+    if (!cur.input.value) return fail(t('Informe a senha atual.'), cur.input);
+    if (nw.input.value.length < 8) return fail(t('A nova senha deve ter ao menos 8 caracteres.'), nw.input);
+    if (nw.input.value !== nw2.input.value) return fail(t('As duas senhas novas não são iguais.'), nw2.input);
+    save.disabled = true;
+    try { await api('/api/me/password', { method: 'POST', body: { current: cur.input.value, new: nw.input.value } }); }
+    catch (x) { return fail(x.message, x.status === 403 ? cur.input : nw.input); }
+    const ok = el('button', { class: 'btn pri', type: 'button', onclick: () => d.close() }, 'Ok');
+    d.onclose = () => { S.user = null; S.rb = null; S.rid = null; renderLogin(); toast('Entre com a nova senha.'); };
+    d.replaceChildren(el('h3', null, 'Senha alterada'),
+      el('div', { class: 'body' }, el('p', { class: 'okmsg', role: 'status' }, 'Sua senha foi alterada com sucesso. Entre novamente com a nova senha.')),
+      el('div', { class: 'acts' }, ok));
+    ok.focus();
+  } },
+    el('h3', null, 'Alterar senha'),
+    // Para o gerenciador de senhas do navegador saber de qual conta é a senha nova.
+    el('input', { type: 'text', name: 'username', autocomplete: 'username', value: S.user.username, hidden: true, readonly: true, tabindex: '-1', 'aria-hidden': 'true' }),
+    el('div', { class: 'body' }, field('Senha atual', cur.node), field('Nova senha', nw.node, 'Mínimo de 8 caracteres.'), field('Repita a nova senha', nw2.node), err),
+    el('div', { class: 'acts' }, el('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Cancelar'), save));
+  d.onclose = null;
+  d.replaceChildren(form);
+  d.showModal();
+  cur.input.focus();
 }
 
 /* ---------- revisões (início) ---------- */
@@ -646,7 +689,7 @@ function renderReader(list, count) {
     el('button', { class: 'btn pri', type: 'button', onclick: () => readerGo(1) }, 'Próximo'));
   const card = buildCard(rows[i]); card.classList.add('reading');
   list.append(nav('top'), card, nav('bottom'),
-    el('p', { class: 'keys' }, canWrite() ? 'Atalhos: I incluir, E excluir, T talvez, setas para os lados navegam.' : 'Atalhos: setas para os lados navegam.'));
+    el('p', { class: 'keys' }, canDecide() ? 'Atalhos: I incluir, E excluir, T talvez, setas para os lados navegam.' : 'Atalhos: setas para os lados navegam.'));
 }
 document.addEventListener('keydown', (e) => {
   if (S.mode !== 'leitura' || S.view !== 'triagem' || !S.rb || !S.cur) return;
@@ -656,7 +699,7 @@ document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'arrowright' || k === 'j') { e.preventDefault(); readerGo(1); }
   else if (k === 'arrowleft' || k === 'k') { e.preventDefault(); readerGo(-1); }
-  else if (a && canWrite() && document.getElementById('a' + a.id) && ({ i: 'I', e: 'E', t: 'M' })[k]) { e.preventDefault(); chooseDec(a, ({ i: 'I', e: 'E', t: 'M' })[k]); }
+  else if (a && canDecide() && document.getElementById('a' + a.id) && ({ i: 'I', e: 'E', t: 'M' })[k]) { e.preventDefault(); chooseDec(a, ({ i: 'I', e: 'E', t: 'M' })[k]); }
 });
 
 // Destaca os termos da busca no texto, sem HTML: devolve nós de texto e <mark>.
@@ -724,7 +767,7 @@ function fillCard(card, a) {
     return;
   }
   card.className = 'card ' + (a.mine ? a.mine.dec : '') + (S.mode === 'leitura' ? ' reading' : '');
-  const m = a.mine, ro = viewing();
+  const m = a.mine, locked = S.rb.review.published && !viewing(), ro = viewing() || locked;
   const decbar = el('div', { class: 'decbar' + (ro ? ' ro' : ''), role: 'group', 'aria-label': 'Decisão' },
     ['I', 'E', 'M'].map(d => el('button', { type: 'button', class: d, disabled: ro, 'aria-pressed': String(!!m && m.dec === d), 'aria-keyshortcuts': S.mode === 'leitura' && !ro ? KEY[d] : null, onclick: () => chooseDec(a, d) }, DEC[d],
       S.mode === 'leitura' && !ro ? el('kbd', { 'aria-hidden': 'true' }, KEY[d]) : null)),
@@ -732,6 +775,7 @@ function fillCard(card, a) {
   const chips = (kind, label) => el('div', { class: 'codes' + (ro ? ' ro' : '') }, el('span', { class: 'grp' }, label),
     S.rb.criteria.filter(c => c.kind === kind && (!ro || (m && m.codes.includes(c.id)))).map(c => el('button', { type: 'button', class: 'chip ' + kind, disabled: ro, title: c.id + ' · ' + (c.full || c.short), 'aria-pressed': String(!!m && m.codes.includes(c.id)), onclick: () => toggleCode(a, c.id) }, c.id + ' ' + c.short)));
   const parts = [head, meta, abstractEl(a), decbar];
+  if (locked) parts.push(el('div', { class: 'meta lock' }, me().canAdmin ? 'Decisões travadas: os resultados foram publicados. Para alterar, desfaça a publicação em Configuração.' : 'Decisões travadas: os resultados foram publicados.'));
   if (ro) { if (m) ['I', 'E'].filter(k => m.codes.some(c => c[0] === k)).forEach(k => parts.push(chips(k, k === 'I' ? 'Inclusão' : 'Exclusão'))); }
   else if (!m) parts.push(el('div', { class: 'meta' }, 'Escolha uma decisão para marcar os motivos.'));
   else if (m.dec === 'M') parts.push(chips('I', 'Inclusão'), chips('E', 'Exclusão'));
@@ -1091,10 +1135,10 @@ async function viewConfig(main) {
     const on = S.rb.review.published;
     pub.replaceChildren(el('h2', { class: 'sec' }, 'Publicação dos resultados'),
       el('p', null, 'Situação: ', el('span', { class: 'stat ' + (on ? 'on' : 'off') }, on ? 'Publicado' : 'Não publicado')),
-      el('p', { class: 'meta' }, on ? 'Todos os revisores veem decisões, códigos, comentários e a situação final de cada artigo.' : 'Cada revisor vê somente as próprias decisões e comentários. Administradores e visualizadores veem tudo.'),
+      el('p', { class: 'meta' }, on ? 'Todos os revisores veem decisões, códigos, comentários e a situação final de cada artigo. As decisões estão travadas: ninguém altera, nem o administrador, até desfazer a publicação.' : 'Cada revisor vê somente as próprias decisões e comentários. Administradores e visualizadores veem tudo.'),
       el('button', { class: 'btn ' + (on ? '' : 'pri'), type: 'button', onclick: async () => {
         if (!(await confirmDlg(on ? 'Desfazer publicação' : 'Publicar resultados',
-          on ? 'Os revisores voltarão a ver apenas o que escolheram. Confirmar?' : 'A partir de agora todos os revisores poderão ver as decisões e comentários uns dos outros. Confirmar?', on ? 'Despublicar' : 'Publicar'))) return;
+          on ? 'Os revisores voltarão a ver apenas o que escolheram. Confirmar?' : 'A partir de agora todos os revisores poderão ver as decisões e comentários uns dos outros, e ninguém poderá alterar as decisões, nem você, até desfazer a publicação. Confirmar?', on ? 'Despublicar' : 'Publicar'))) return;
         try { await api(R(), { method: 'PATCH', body: { published: !on } }); await reloadReview(); toast(on ? 'Publicação desfeita.' : 'Resultados publicados.'); render(); }
         catch (e) { toast(e.message, true); }
       } }, on ? 'Desfazer publicação' : 'Publicar para todos'));

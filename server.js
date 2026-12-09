@@ -342,6 +342,7 @@ route('POST', '/api/me/password', { auth: true }, async (c) => {
   if (!(await verifyPassword(cur, u.pass_hash))) throw new HttpError(403, 'Senha atual incorreta.');
   if (nw.length < 8 || nw.length > 200) throw bad('A nova senha deve ter ao menos 8 caracteres.');
   db.prepare('UPDATE users SET pass_hash=? WHERE id=?').run(await hashPassword(nw), u.id);
+  db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);   // entra de novo com a senha nova, em todos os aparelhos
   addLog({ actor: u.id, action: 'senha_alterada' });
   return { ok: true };
 });
@@ -494,6 +495,8 @@ route('GET', `/api/reviews/${ID}/articles`, { auth: true }, (c) => {
 
 route('PUT', `/api/articles/${ID}/decision`, { auth: true }, (c) => {
   const { a, ax } = articleAccess(c.user, Number(c.params[0]));
+  // Publicado = resultado fechado: ninguém altera decisões, nem o administrador. Para mudar, despublica antes.
+  if (ax.r.published) throw new HttpError(409, 'Resultados publicados: as decisões estão travadas. Para alterar, o administrador precisa desfazer a publicação.');
   if (a.dup_of) throw bad('Este artigo foi marcado como duplicado.');
   const { target, screener } = targetFor(c.user, ax, c.body.as);
   if (!screener) throw new HttpError(403, ax.role === 'viewer' ? 'Visualizadores só podem consultar a triagem.' : 'Você não faz triagem nesta revisão.');

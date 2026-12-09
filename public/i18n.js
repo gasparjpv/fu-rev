@@ -56,12 +56,12 @@ const EN = {
   'Atuando em nome de {nome}.': 'Acting on behalf of {nome}.', ' As alterações ficam no log com o seu nome e o dele.': ' Changes are logged under your name and theirs.',
   'Modo de visualização:': 'View mode:', ' você acompanha as decisões e os comentários de todos os revisores, sem alterar nada.': ' you follow every reviewer’s decisions and comments without changing anything.',
   'Você administra esta revisão sem fazer triagem.': 'You administer this review without screening.', ' Vê tudo; para decidir em nome de alguém, use "Atuar em nome de".': ' You see everything; to decide on someone’s behalf, use “Act on behalf of”.',
-  'Resultados publicados:': 'Results published:', ' todos veem as decisões e comentários dos demais.': ' everyone sees the others’ decisions and comments.',
+  'Resultados publicados:': 'Results published:', 'Decisões travadas: os resultados foram publicados.': 'Decisions locked: the results have been published.', 'Decisões travadas: os resultados foram publicados. Para alterar, desfaça a publicação em Configuração.': 'Decisions locked: the results have been published. To change them, undo the publication in Settings.', 'Resultados publicados: as decisões estão travadas. Para alterar, o administrador precisa desfazer a publicação.': 'Results published: decisions are locked. To change them, the administrator must undo the publication.', ' todos veem as decisões e comentários dos demais, e as decisões estão travadas.': ' everyone sees the others’ decisions and comments, and decisions are locked.',
   'Resultados não publicados:': 'Results not published:', ' os revisores veem apenas o que eles mesmos escolheram. Você enxerga tudo.': ' reviewers see only their own choices. You see everything.',
   'Resultados ainda não publicados:': 'Results not published yet:', ' você vê apenas as suas próprias decisões e comentários.': ' you see only your own decisions and comments.',
 
   // senha
-  'Alterar senha': 'Change password', 'Senha atual': 'Current password', 'Nova senha': 'New password', 'Mínimo de 8 caracteres.': 'At least 8 characters.', 'Senha alterada.': 'Password changed.',
+  'Alterar senha': 'Change password', 'Senha atual': 'Current password', 'Nova senha': 'New password', 'Mínimo de 8 caracteres.': 'At least 8 characters.', 'Senha alterada.': 'Password changed.', 'Senha alterada': 'Password changed', 'Mostrar senha': 'Show password', 'Ocultar senha': 'Hide password', 'Repita a nova senha': 'Repeat the new password', 'Informe a senha atual.': 'Enter your current password.', 'As duas senhas novas não são iguais.': 'The two new passwords do not match.', 'Sua senha foi alterada com sucesso. Entre novamente com a nova senha.': 'Your password was changed successfully. Sign in again with the new password.', 'Entre com a nova senha.': 'Sign in with the new password.',
 
   // início
   'Suas revisões': 'Your reviews', 'Como admin master, você vê e administra todas.': 'As master admin, you see and manage all of them.',
@@ -174,10 +174,10 @@ const EN = {
 
   // configuração e pessoas
   'Revisão atualizada.': 'Review updated.', 'Publicação dos resultados': 'Publishing results', 'Publicado': 'Published', 'Não publicado': 'Not published',
-  'Todos os revisores veem decisões, códigos, comentários e a situação final de cada artigo.': 'All reviewers see decisions, codes, comments and each article’s final status.',
+  'Todos os revisores veem decisões, códigos, comentários e a situação final de cada artigo. As decisões estão travadas: ninguém altera, nem o administrador, até desfazer a publicação.': 'All reviewers see decisions, codes, comments and each article’s final status. Decisions are locked: nobody can change them, not even the administrator, until publication is undone.',
   'Cada revisor vê somente as próprias decisões e comentários. Administradores e visualizadores veem tudo.': 'Each reviewer sees only their own decisions and comments. Administrators and viewers see everything.',
   'Desfazer publicação': 'Undo publication', 'Publicar resultados': 'Publish results', 'Os revisores voltarão a ver apenas o que escolheram. Confirmar?': 'Reviewers will again see only their own choices. Confirm?',
-  'A partir de agora todos os revisores poderão ver as decisões e comentários uns dos outros. Confirmar?': 'From now on, all reviewers will be able to see each other’s decisions and comments. Confirm?',
+  'A partir de agora todos os revisores poderão ver as decisões e comentários uns dos outros, e ninguém poderá alterar as decisões, nem você, até desfazer a publicação. Confirmar?': 'From now on, all reviewers will see each other’s decisions and comments, and nobody, including you, will be able to change decisions until publication is undone. Confirm?',
   'Despublicar': 'Unpublish', 'Publicar': 'Publish', 'Publicação desfeita.': 'Publication undone.', 'Resultados publicados.': 'Results published.', 'Publicar para todos': 'Publish to everyone',
   'Pessoas': 'People', 'Os códigos (I1, E3…) não mudam ao editar o texto. Critérios já usados em alguma decisão não podem ser removidos.': 'Codes (I1, E3…) do not change when you edit the text. Criteria already used in a decision cannot be removed.',
   'Critérios salvos.': 'Criteria saved.', 'Salvar critérios': 'Save criteria', 'Exportação': 'Export', 'Baixar decisões (CSV)': 'Download decisions (CSV)', 'Baixar log da revisão (CSV)': 'Download review log (CSV)',

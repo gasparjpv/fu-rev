@@ -107,7 +107,14 @@ test('publicar libera tudo; despublicar fecha de novo', async () => {
   const a = (await d.req('GET', R1 + '/articles')).json.articles;
   assert.ok(a.every(x => x.status && x.others));
   assert.ok(a.some(x => x.comments.some(c => c.user !== 'Daniel')));
+  // publicado: decisões travadas para todos, inclusive o admin e em nome de outro
+  const dan = (await j.req('GET', R1)).json.members.find(u => u.username === 'daniel');
+  assert.equal((await d.req('PUT', '/api/articles/5/decision', { dec: 'I', codes: [] })).status, 409);
+  assert.equal((await j.req('PUT', '/api/articles/5/decision', { dec: 'E', codes: [] })).status, 409);
+  assert.equal((await j.req('PUT', '/api/articles/5/decision', { dec: 'E', codes: [], as: dan.id })).status, 409);
+  assert.equal((await d.req('PUT', '/api/articles/5/decision', { dec: null })).status, 409, 'nem limpar');
   await j.req('PATCH', R1, { published: false });
+  assert.equal((await d.req('PUT', '/api/articles/5/decision', { dec: 'I', codes: [] })).status, 200, 'despublicado, volta a poder');
   assert.ok((await d.req('GET', R1 + '/articles')).json.articles.every(x => x.others === undefined));
 });
 
@@ -358,6 +365,10 @@ test('senha: mínimo de 8 caracteres', async () => {
   assert.equal((await j.req('POST', '/api/admin/users', { username: 'curta8', name: 'Oito', password: '12345678' })).status, 200);
   pw.curta8 = '12345678'; const c = await as('curta8');
   assert.equal((await c.req('POST', '/api/me/password', { current: '12345678', new: '1234567' })).status, 400);
+  assert.equal((await c.req('POST', '/api/me/password', { current: 'errada123', new: 'nova-senha-8' })).status, 403);
+  assert.equal((await c.req('POST', '/api/me/password', { current: '12345678', new: 'nova-senha-8' })).status, 200);
+  assert.equal((await c.req('GET', '/api/bootstrap')).status, 401, 'a sessão antiga é encerrada');
+  pw.curta8 = 'nova-senha-8'; await as('curta8');
 });
 
 
