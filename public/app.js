@@ -43,7 +43,7 @@ const ACCESS = { login: 'Entrou com a senha', acesso: 'Voltou ao sistema', logou
 const PUBLIC_ACTIONS = ['decisao', 'comentario_criado', 'comentario_editado', 'comentario_removido', 'importacao', 'anotacao_criada', 'anotacao_editada', 'anotacao_removida'];
 const PAGE = 30;
 const MAYBE = new Set(['duvida_consenso', 'talvez_desempate']);
-const FILTERS = () => ({ q: '', mine: 'all', code: '', queue: false, status: '', reveal: false, next: '', pdf: '' });
+const FILTERS = () => ({ q: '', mine: [], code: '', queue: false, status: '', reveal: false, next: '', pdf: '' });
 // Artigos que contam na triagem: os de texto completo não obtido saíram dela.
 const screened = () => S.articles.filter(a => !a.unavailable);
 // Etapas da revisão: a 1 é a triagem de título e resumo; a 2, a leitura do texto completo.
@@ -683,8 +683,8 @@ function newKeysPanel() {
 /* ---------- triagem ---------- */
 function matches(a) {
   const f = S.f, m = a.mine, ed = editable();
-  if (ed && f.mine === 'none' && m) return false;
-  if (ed && ['I', 'E', 'M'].includes(f.mine) && (!m || m.dec !== f.mine)) return false;
+  // Minha decisão: várias opções valem juntas (ou); nenhuma marcada = todas.
+  if (ed && f.mine.length && !f.mine.includes(m ? m.dec : 'none')) return false;
   if (f.code && !(ed ? m && m.codes.includes(f.code) : Object.values(a.others || {}).some(o => o.codes.includes(f.code)))) return false;
   if (f.queue && !a.queue) return false;
   // Texto não obtido: só aparece quando pedido (filtro de PDF ou de situação).
@@ -705,6 +705,15 @@ function matches(a) {
 function seg(options, get, set) {
   const box = el('div', { class: 'seg', role: 'group' });
   const draw = () => box.replaceChildren(...options.map(([v, n]) => el('button', { type: 'button', 'aria-pressed': String(get() === v), onclick: () => { set(v); draw(); } }, n)));
+  draw(); return box;
+}
+// Como seg(), mas cada opção liga e desliga sozinha; "Todas" (lista vazia) limpa a escolha. Marcar todas = Todas.
+function segMulti(allLabel, options, get, set) {
+  const box = el('div', { class: 'seg', role: 'group' });
+  const toggle = (v) => { const cur = get(); const nx = cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v]; set(nx.length === options.length ? [] : nx); draw(); };
+  const draw = () => box.replaceChildren(
+    el('button', { type: 'button', 'aria-pressed': String(!get().length), onclick: () => { set([]); draw(); } }, allLabel),
+    ...options.map(([v, n]) => el('button', { type: 'button', 'aria-pressed': String(get().includes(v)), onclick: () => toggle(v) }, n)));
   draw(); return box;
 }
 
@@ -783,7 +792,7 @@ function viewTriage(main) {
     el('div', { class: 'f' }, el('label', null, 'Exibição'), seg([['lista', 'Lista'], ['leitura', 'Um por vez']], () => S.mode, v => { S.mode = v; store.set('triagem.modo', v); render(); })),
     el('div', { class: 'f grow' }, el('label', null, 'Busca'), q),
     ed ? el('div', { class: 'f' }, el('label', null, acting() || viewing() ? t('Decisão de {nome}', { nome: userName(S.targetId) }) : 'Minha decisão'),
-      seg([['all', 'Todas'], ['none', 'Sem decisão'], ['I', 'Incluir'], ['E', 'Excluir'], ['M', 'Talvez']], () => f.mine, v => { f.mine = v; redraw(); })) : null,
+      segMulti('Todas', [['none', 'Sem decisão'], ['I', 'Incluir'], ['E', 'Excluir'], ['M', 'Talvez']], () => f.mine, v => { f.mine = v; redraw(); })) : null,
     el('div', { class: 'f' }, el('label', null, 'Código de motivo'), codeSel));
   if (hasQueue) {
     const cb = el('input', { type: 'checkbox', id: 'cq' }); cb.checked = f.queue;
@@ -826,7 +835,7 @@ function viewTriage(main) {
   filters.append(el('button', { class: 'link', type: 'button', onclick: () => { S.f = { ...FILTERS(), queue: me().tiebreaker }; render(); } }, 'Limpar filtros'));
   S._absNote = el('div'); S._nextNote = el('div'); S._pdfNote = el('div');
   // No computador os filtros ficam abertos no trilho; no celular começam recolhidos para o artigo aparecer logo.
-  const active = f.q || f.mine !== 'all' || f.code || f.status || f.next || f.pdf;
+  const active = f.q || f.mine.length || f.code || f.status || f.next || f.pdf;
   const fbox = el('details', { class: 'fbox', open: matchMedia('(min-width: 981px)').matches || null },
     el('summary', null, 'Busca e filtros', active ? el('span', { class: 'on' }, 'ativos') : null), el('div', { class: 'toolbar' }, filters));
   main.append(el('div', { class: 'triage' },
