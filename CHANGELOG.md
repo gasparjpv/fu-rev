@@ -3,6 +3,12 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.2.0] — 2026-12-09
+
+- Filtro "Minha decisão" com várias opções ao mesmo tempo (por exemplo, Sem decisão + Talvez); "Todas" limpa a escolha.
+- Correção (PR #2): na síntese some o CSV de decisões, e as exportações de anotações (.csv, .md, .bib)
+  trazem as anotações de todas as etapas dos artigos escolhidos; o CSV ganha a coluna Etapa.
+
 ## [1.1.0] — 2026-12-09
 
 - Versão do app (por exemplo "v1.1.0") no rodapé das páginas e na tela de login.
@@ -26,3 +32,4 @@ Primeira versão estável.
 |---|---|---|---|
 | 2026-12-09 | 1.0.0 | eb6e3e20ea | primeira versão estável |
 | (data do deploy) | 1.1.0 | 177ad3d5f8 | versão no rodapé e no login |
+| (data do deploy) | 1.2.0 | adab614179 | filtro de decisão múltiplo; exportações da síntese |
