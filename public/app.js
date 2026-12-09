@@ -9,13 +9,16 @@ const el = (tag, props, ...kids) => {
     if (k === 'class') e.className = v;
     else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (v === true) e.setAttribute(k, '');
-    else e.setAttribute(k, v);
+    else e.setAttribute(k, TR_ATTR.has(k) && typeof v === 'string' ? t(v) : v);
   }
-  for (const c of kids.flat(Infinity)) { if (c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  for (const c of kids.flat(Infinity)) { if (c == null || c === false) continue; e.append(c.nodeType ? c : document.createTextNode(typeof c === 'string' ? t(c) : String(c))); }
   return e;
 };
 
+// Textos e atributos traduzidos automaticamente por el() (ver i18n.js).
+const TR_ATTR = new Set(['placeholder', 'aria-label', 'title', 'alt']);
 const DEC = { I: 'Incluir', E: 'Excluir', M: 'Talvez' };
+const KEY = { I: 'I', E: 'E', M: 'T' };
 const DEC_PAST = { I: 'Incluiu', E: 'Excluiu', M: 'Talvez' };
 const ROLE = { admin: 'Administrador', reviewer: 'Revisor', viewer: 'Visualizador' };
 const STATUS = {
@@ -43,25 +46,25 @@ const S = {
 };
 
 /* ---------- utilidades ---------- */
-const fmt = (iso) => { try { return new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); } catch { return iso; } };
-const fmtDay = (iso) => { try { return new Date(iso).toLocaleDateString('pt-BR'); } catch { return iso; } };
+const fmt = (iso) => { try { return new Date(iso).toLocaleString(LANG, { dateStyle: 'short', timeStyle: 'short' }); } catch { return iso; } };
+const fmtDay = (iso) => { try { return new Date(iso).toLocaleDateString(LANG); } catch { return iso; } };
 const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : null);
-const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+const plural = (n, one, many) => n + ' ' + t(n === 1 ? one : many);
 // Estimativa de tempo da busca de resumos (mesma conta do servidor: o Crossref aceita até 4 consultas/s).
 const absEta = (n) => n ? Math.ceil(15 + n * 0.35) : 0;
-const dur = (sec) => sec < 60 ? 'menos de 1 minuto' : 'até ' + plural(Math.ceil(sec / 60), 'minuto', 'minutos');
-const hhmm = (d) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const dur = (sec) => sec < 60 ? t('menos de 1 minuto') : t('até {x}', { x: plural(Math.ceil(sec / 60), 'minuto', 'minutos') });
+const hhmm = (d) => d.toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' });
 let toastT;
 function toast(msg, err, ms) {
-  const t = $('#toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
-  clearTimeout(toastT); toastT = setTimeout(() => { t.className = ''; }, ms || (err ? 5000 : 1800));
+  const b = $('#toast'); b.textContent = t(msg); b.className = 'show' + (err ? ' err' : '');
+  clearTimeout(toastT); toastT = setTimeout(() => { b.className = ''; }, ms || (err ? 5000 : 1800));
 }
 async function api(path, { method = 'GET', body } = {}) {
   const va = S.viewAs && S.rid && (path === R() || path.startsWith(R() + '/') || path.startsWith(R() + '?')) ? { 'X-View-As': String(S.viewAs) } : {};
   const r = await fetch(path, { method, credentials: 'same-origin', headers: { 'X-Requested-With': 'review-funnel', ...va, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401 && !path.endsWith('/login')) { S.user = null; renderLogin(); throw new Error(j.error || 'Sessão expirada.'); }
-  if (!r.ok) { const e = new Error(j.error || 'Erro ' + r.status); e.status = r.status; throw e; }
+  if (r.status === 401 && !path.endsWith('/login')) { S.user = null; renderLogin(); throw new Error(t(j.error || 'Sessão expirada.')); }
+  if (!r.ok) { const e = new Error(j.error ? t(j.error) : t('Erro {s}', { s: r.status })); e.status = r.status; throw e; }
   return j;
 }
 function dialog(title, bodyNodes, buttons) {
@@ -82,11 +85,89 @@ function randomPw() {
 const put = (node, ...kids) => node.replaceChildren(...kids.flat(Infinity).filter(x => x != null && x !== false));
 const field = (label, input, hint) => el('div', { class: 'fld' }, el('label', null, label, input), hint ? el('small', null, hint) : null);
 
-// Logo oficial da Faculdade de Tecnologia (Unicamp); versão negativa no tema escuro.
+// Símbolo da Unicamp e logo da Faculdade de Tecnologia; versões negativas no tema escuro.
 function logoEl(cls = 'logo') {
-  return el('picture', { class: cls },
-    el('source', { srcset: '/img/ft-horizontal-neg.png', media: '(prefers-color-scheme: dark)' }),
-    el('img', { src: '/img/ft-horizontal.png', alt: 'Faculdade de Tecnologia, Unicamp', width: '560', height: '128' }));
+  return el('span', { class: cls },
+    el('picture', null,
+      el('source', { srcset: '/img/unicamp-neg.svg', media: '(prefers-color-scheme: dark)' }),
+      el('img', { class: 'sym', src: '/img/unicamp.svg', alt: 'Unicamp', width: '240', height: '269' })),
+    el('picture', null,
+      el('source', { srcset: '/img/ft-horizontal-neg.png', media: '(prefers-color-scheme: dark)' }),
+      el('img', { class: 'ft', src: '/img/ft-horizontal.png', alt: 'Faculdade de Tecnologia', width: '560', height: '128' })));
+}
+
+// Seletor de idioma: globo + bandeiras (arquivos locais; emojis de bandeira não aparecem no Windows).
+function langSwitch() {
+  const globe = svg('svg', { class: 'globe', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' },
+    svg('circle', { cx: '12', cy: '12', r: '9' }), svg('path', { d: 'M3 12h18M12 3c2.6 2.6 3.9 5.6 3.9 9s-1.3 6.4-3.9 9c-2.6-2.6-3.9-5.6-3.9-9S9.4 5.6 12 3z' }));
+  return el('div', { class: 'lang', role: 'group', 'aria-label': 'Idioma' }, globe,
+    LANGS.map(([code, short, name, flag]) => el('button', { type: 'button', class: 'lng', lang: code, 'aria-pressed': String(LANG === code), title: name, 'aria-label': name, onclick: () => {
+      if (LANG === code) return;
+      setLang(code);
+      if (S.user) render(); else renderLogin();
+    } }, el('img', { src: flag, alt: '', width: '20', height: '14' }), el('span', { 'aria-hidden': 'true' }, short))));
+}
+
+/* ---------- o decantador ----------
+   Vaso em SVG. Os artigos sem decisão são o líquido turvo; cada decisão vira uma camada que assenta no fundo:
+   excluídos (sedimento), talvez (em suspensão) e incluídos (líquido claro). Só lê contagens; não grava nada. */
+const SVGNS = 'http://www.w3.org/2000/svg';
+const svg = (tag, attrs, ...kids) => {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  kids.flat().forEach(k => k && e.append(k));
+  return e;
+};
+const VESSEL = 'M10,6 H194 C190,66 146,88 144,140 V290 C144,318 126,334 100,334 C74,334 56,316 56,292 V146 C56,94 12,72 10,6 Z';
+const V_TOP = 6, V_BOT = 334;
+const WAVE = 'M-200,0 Q-175,-6 -150,0 T-100,0 T-50,0 T0,0 T50,0 T100,0 T150,0 T200,0 T250,0 T300,0 V420 H-200 Z';
+let vesselSeq = 0;
+function vesselEl() {
+  const id = 'v' + (++vesselSeq);
+  const dots = svg('pattern', { id: id + 'd', width: '9', height: '9', patternUnits: 'userSpaceOnUse', class: 'dots' },
+    svg('circle', { cx: '2', cy: '2', r: '1.4' }), svg('circle', { cx: '6.5', cy: '6.5', r: '1.1' }));
+  const grit = svg('pattern', { id: id + 'g', width: '14', height: '14', patternUnits: 'userSpaceOnUse', class: 'grit' },
+    svg('circle', { cx: '3', cy: '4', r: '1' }), svg('circle', { cx: '10', cy: '11', r: '.8' }), svg('circle', { cx: '11', cy: '3', r: '.6' }));
+  const layer = (k, extra) => svg('g', { class: 'lyr ' + k }, svg('g', { class: 'w' }, svg('path', { d: WAVE, class: 'base' }), extra));
+  const v = svg('svg', { class: 'vessel', viewBox: '0 0 204 340', 'aria-hidden': 'true', focusable: 'false' },
+    svg('defs', null, svg('clipPath', { id: id + 'c' }, svg('path', { d: VESSEL })), dots, grit),
+    svg('g', { 'clip-path': 'url(#' + id + 'c)' },
+      svg('rect', { class: 'turbid', x: '0', y: '0', width: '204', height: '340' }),
+      svg('rect', { x: '0', y: '0', width: '204', height: '340', fill: 'url(#' + id + 'g)' }),
+      layer('I'), layer('M', svg('path', { d: WAVE, fill: 'url(#' + id + 'd)' })), layer('E')),
+    svg('path', { class: 'glass', d: VESSEL }));
+  v._lyr = { I: v.querySelector('.lyr.I'), M: v.querySelector('.lyr.M'), E: v.querySelector('.lyr.E') };
+  return v;
+}
+// Posiciona as camadas: do fundo para cima, excluídos, talvez, incluídos. A camada que mudou balança uma vez.
+function fillVessel(v, c, n, wave) {
+  const h = V_BOT - V_TOP, top = (k) => (V_BOT - h * k / (n || 1)).toFixed(1) + 'px';
+  const tops = { E: top(c.E), M: top(c.E + c.M), I: top(c.E + c.M + c.I) };
+  for (const k of ['I', 'M', 'E']) {
+    const g = v._lyr[k], prev = g.style.getPropertyValue('--y');
+    g.style.setProperty('--y', tops[k]);
+    if (wave && prev && prev !== tops[k]) { g.classList.remove('slosh'); void g.getBBox(); g.classList.add('slosh'); }
+  }
+}
+const LAYERS = [['I', 'Incluídos'], ['M', 'Talvez'], ['E', 'Excluídos'], ['U', 'Sem decisão']];
+function decanterEl(title) {
+  const v = vesselEl();
+  const head = el('div', { class: 'dec-head' }), strata = el('div', { class: 'strata', 'aria-hidden': 'true' }, LAYERS.map(([k]) => el('i', { class: k })));
+  const legendL = el('ul', { class: 'dec-legend' });
+  const box = el('div', { class: 'decanter', role: 'group', 'aria-label': title || 'Andamento da triagem' }, head, v, strata, legendL);
+  box.update = (who, c, n, wave) => {
+    put(head, el('span', null, who), el('b', null, c.done, el('small', null, t(' de {n}', { n }))));
+    fillVessel(v, c, n, wave);
+    [...strata.children].forEach((i, j) => { i.style.flexGrow = String(c[LAYERS[j][0]]); });
+    put(legendL, LAYERS.map(([k, nm]) => el('li', null, el('span', { class: 'sw ' + k, 'aria-hidden': 'true' }), el('span', null, k === 'U' && c.uLabel ? c.uLabel : nm), el('b', null, c[k]))));
+  };
+  return box;
+}
+const FINAL_LAYER = { incluido_consenso: 'I', incluido_desempate: 'I', excluido_consenso: 'E', excluido_desempate: 'E', duvida_consenso: 'M', talvez_desempate: 'M' };
+function finalCounts(arts) {
+  const c = { I: 0, M: 0, E: 0, U: 0 };
+  arts.forEach(a => { c[FINAL_LAYER[a.status] || 'U']++; });
+  c.done = c.I + c.M + c.E; c.uLabel = 'Em andamento'; return c;
 }
 // Traço com terminal em anel, o mesmo desenho das linhas do logo da FT.
 function trace(pct, label) {
@@ -124,6 +205,7 @@ function renderLogin(msg) {
   const p = el('input', { type: 'password', id: 'lp', autocomplete: 'current-password', required: true });
   const err = el('div', { class: 'err', role: 'alert' }, msg || '');
   const form = el('form', { class: 'loginbox' },
+    el('div', { class: 'loginlang' }, langSwitch()),
     el('h2', null, 'Entrar'),
     el('label', { for: 'lu' }, 'Usuário'), u, el('label', { for: 'lp' }, 'Senha'), p,
     el('button', { class: 'btn pri', type: 'submit' }, 'Entrar'), err);
@@ -132,11 +214,11 @@ function renderLogin(msg) {
     try { await api('/api/login', { method: 'POST', body: { username: u.value, password: p.value } }); await start(); }
     catch (x) { err.textContent = x.message; p.value = ''; p.focus(); }
   });
+  const v = vesselEl();
   const side = el('div', { class: 'login-brand' }, logoEl('logo big'),
-    el('h1', null, 'Triagem de revisões sistemáticas'),
-    el('p', null, 'Títulos e resumos avaliados por mais de um revisor, com critérios do protocolo, desempate e registro de cada alteração.'),
-    trace(62, ''));
-  side.lastChild.setAttribute('aria-hidden', 'true'); side.lastChild.removeAttribute('role');
+    el('h1', null, 'Triagem de revisões sistemáticas'), v,
+    el('p', null, 'Títulos e resumos avaliados por mais de um revisor, com critérios do protocolo, desempate e registro de cada alteração.'));
+  fillVessel(v, { I: 9, M: 4, E: 30 }, 64, false);
   app.replaceChildren(el('div', { class: 'login' }, side, form)); u.focus();
 }
 
@@ -223,7 +305,7 @@ function viewAsPicker() {
   if (!others.length) return null;
   const sel = el('select', { id: 'vas', 'aria-label': 'Ver como' },
     el('option', { value: '' }, 'Minha visão'),
-    others.map(u => el('option', { value: u.id }, u.name + ' (' + (u.role === 'reviewer' && u.tiebreaker ? 'revisor de desempate' : ROLE[u.role].toLowerCase()) + (u.active ? '' : ', inativo') + ')')));
+    others.map(u => el('option', { value: u.id }, u.name + ' (' + (u.role === 'reviewer' && u.tiebreaker ? t('revisor de desempate') : t(ROLE[u.role]).toLowerCase()) + (u.active ? '' : t(', inativo')) + ')')));
   sel.value = S.viewAs ? String(S.viewAs) : '';
   sel.addEventListener('change', () => setViewAs(Number(sel.value) || null));
   return el('div', { class: 'vas' + (viewing() ? ' on' : '') }, el('label', { for: 'vas' }, 'Ver como'), sel);
@@ -243,6 +325,7 @@ function render() {
         el('h1', null, inRev ? S.rb.review.name : 'Revisões sistemáticas')),
       el('div', { class: 'me' }, el('span', { class: 'avatar', 'aria-hidden': 'true' }, S.user.name.slice(0, 1)),
         el('div', { class: 'who' }, S.user.name, el('small', null, inRev ? S.va.role : (S.user.master ? 'Admin master' : ''))),
+        langSwitch(),
         el('button', { class: 'btn quiet sm', type: 'button', onclick: changePassword }, 'Senha'),
         el('button', { class: 'btn quiet sm', type: 'button', onclick: logout }, 'Sair'))),
     el('div', { class: 'navrow' },
@@ -261,11 +344,11 @@ function banner() {
   const pub = S.rb.review.published;
   if (viewing()) {
     return el('div', { class: 'banner va' }, el('div', { class: 'wrap' }, el('span', null,
-      el('b', null, 'Vendo como ' + userName(S.viewAs) + ' (' + roleLabel().toLowerCase() + ').'),
-      ' É exatamente o que essa pessoa vê' + (me().canAdmin || S.rb.seesAll ? '' : ': só as próprias decisões e comentários') + '. Só visualização, nada pode ser alterado.'),
+      el('b', null, t('Vendo como {nome} ({papel}).', { nome: userName(S.viewAs), papel: t(roleLabel()).toLowerCase() })),
+      me().canAdmin || S.rb.seesAll ? ' É exatamente o que essa pessoa vê. Só visualização, nada pode ser alterado.' : ' É exatamente o que essa pessoa vê: só as próprias decisões e comentários. Só visualização, nada pode ser alterado.'),
       el('button', { class: 'btn sm', type: 'button', onclick: () => setViewAs(null) }, 'Voltar à minha visão')));
   }
-  if (acting()) { msg = [el('b', null, 'Atuando em nome de ' + userName(S.targetId) + '.'), ' As alterações ficam no log com o seu nome e o dele.']; cls += ' act'; }
+  if (acting()) { msg = [el('b', null, t('Atuando em nome de {nome}.', { nome: userName(S.targetId) })), ' As alterações ficam no log com o seu nome e o dele.']; cls += ' act'; }
   else if (me().role === 'viewer') { msg = [el('b', null, 'Modo de visualização:'), ' você acompanha as decisões e os comentários de todos os revisores, sem alterar nada.']; cls += ' view'; }
   else if (me().canAdmin && !me().canScreen) msg = [el('b', null, 'Você administra esta revisão sem fazer triagem.'), ' Vê tudo; para decidir em nome de alguém, use "Atuar em nome de".'];
   else if (pub) msg = [el('b', null, 'Resultados publicados:'), ' todos veem as decisões e comentários dos demais.'];
@@ -302,11 +385,11 @@ function viewHome(main) {
     const canDelete = r.role === 'admin' || S.user.master;
     return el('div', { class: 'rcard' },
       el('div', { class: 'rtop' }, el('span', { class: 'badge ' + (r.role || 'master') }, role), r.published ? el('span', { class: 'badge pub' }, 'Publicada') : null,
-        canDelete ? el('button', { class: 'btn quiet sm rdel', type: 'button', 'aria-label': 'Excluir a revisão ' + r.name, onclick: () => deleteReview(r) }, 'Excluir') : null),
+        canDelete ? el('button', { class: 'btn quiet sm rdel', type: 'button', 'aria-label': t('Excluir a revisão {nome}', { nome: r.name }), onclick: () => deleteReview(r) }, 'Excluir|apagar') : null),
       el('h3', null, el('a', { class: 'rlink', href: '#/r/' + r.id + '/triagem' }, r.name)),
       r.description ? el('p', { class: 'desc' }, r.description) : null,
-      el('div', { class: 'rmeta' }, el('span', null, plural(r.articles, 'artigo', 'artigos')), el('span', null, plural(r.people, 'pessoa', 'pessoas')), el('span', null, 'Criada em ' + fmtDay(r.created_at))),
-      pct !== null ? el('div', { class: 'rprog' }, el('span', null, 'Você decidiu ' + r.done + ' de ' + r.articles), trace(pct, 'Seu progresso')) : null);
+      el('div', { class: 'rmeta' }, el('span', null, plural(r.articles, 'artigo', 'artigos')), el('span', null, plural(r.people, 'pessoa', 'pessoas')), el('span', null, t('Criada em {d}', { d: fmtDay(r.created_at) }))),
+      pct !== null ? el('div', { class: 'rprog' }, el('span', null, t('Você decidiu {a} de {b}', { a: r.done, b: r.articles })), trace(pct, 'Seu progresso')) : null);
   })));
 }
 
@@ -315,7 +398,7 @@ async function deleteReview(r) {
   const pending = dialog('Excluir revisão', [
     el('p', null, 'Isto apaga de vez ', el('b', null, plural(r.articles, 'artigo', 'artigos')), ' e todas as decisões, comentários, critérios e pessoas desta revisão. Não dá para desfazer. O log de auditoria é mantido.'),
     el('p', null, 'Se quiser guardar os resultados, baixe antes o CSV de decisões em Configuração.'),
-    field('Digite o nome da revisão para confirmar: ' + r.name, inp)],
+    field(t('Digite o nome da revisão para confirmar: {nome}', { nome: r.name }), inp)],
     [{ label: 'Cancelar', value: false }, { label: 'Excluir revisão', value: true, cls: 'danger' }]);
   const ok = $('#dlg .acts .danger'); ok.disabled = true;
   inp.addEventListener('input', () => { ok.disabled = inp.value.trim() !== r.name; });
@@ -429,7 +512,7 @@ function viewTriage(main) {
   const hasQueue = S.articles.some(a => a.queue);
   const list = el('div', { id: 'list' });
   const count = el('div', { class: 'count' });
-  const prog = el('div', { class: 'prog' });
+  const prog = decanterEl();
   const redraw = () => { S.limit = PAGE; S.curIdx = 0; S.cur = null; renderList(list, count); };
   const q = el('input', { type: 'search', placeholder: 'título, autor, resumo, comentário, código ART…', value: f.q, 'aria-label': 'Buscar' });
   let tm; q.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(() => { f.q = q.value.trim(); redraw(); }, 200); });
@@ -438,7 +521,7 @@ function viewTriage(main) {
   const filters = el('div', { class: 'filters' },
     el('div', { class: 'f' }, el('label', null, 'Exibição'), seg([['lista', 'Lista'], ['leitura', 'Um por vez']], () => S.mode, v => { S.mode = v; store.set('triagem.modo', v); render(); })),
     el('div', { class: 'f grow' }, el('label', null, 'Busca'), q),
-    ed ? el('div', { class: 'f' }, el('label', null, acting() || viewing() ? 'Decisão de ' + userName(S.targetId) : 'Minha decisão'),
+    ed ? el('div', { class: 'f' }, el('label', null, acting() || viewing() ? t('Decisão de {nome}', { nome: userName(S.targetId) }) : 'Minha decisão'),
       seg([['all', 'Todas'], ['none', 'Sem decisão'], ['I', 'Incluir'], ['E', 'Excluir'], ['M', 'Talvez']], () => f.mine, v => { f.mine = v; redraw(); })) : null,
     el('div', { class: 'f' }, el('label', null, 'Código de motivo'), codeSel));
   if (hasQueue) {
@@ -449,8 +532,8 @@ function viewTriage(main) {
   if (me().canAdmin && S.rb.screeners.length) {
     if (!viewing()) {
       const opts = [];
-      if (!S.rb.screeners.includes(S.user.id)) opts.push([S.user.id, S.user.name + ' (só acompanhar)']);
-      screenerList().forEach(u => opts.push([u.id, u.id === S.user.id ? u.name + ' (eu)' : u.name]));
+      if (!S.rb.screeners.includes(S.user.id)) opts.push([S.user.id, t('{nome} (só acompanhar)', { nome: S.user.name })]);
+      screenerList().forEach(u => opts.push([u.id, u.id === S.user.id ? t('{nome} (eu)', { nome: u.name }) : u.name]));
       const as = el('select', { 'aria-label': 'Atuar em nome de' }, opts.map(([v, n]) => el('option', { value: v }, n)));
       as.value = String(S.targetId);
       as.addEventListener('change', async () => { S.targetId = Number(as.value); try { await loadArticles(); render(); } catch (e) { toast(e.message, true); } });
@@ -469,7 +552,13 @@ function viewTriage(main) {
   }
   filters.append(el('button', { class: 'link', type: 'button', onclick: () => { S.f = { ...FILTERS(), queue: me().tiebreaker }; render(); } }, 'Limpar filtros'));
   S._absNote = el('div');
-  main.append(el('div', { class: 'toolbar' }, filters, prog), S._absNote, legend(), count, list);
+  // No computador os filtros ficam abertos no trilho; no celular começam recolhidos para o artigo aparecer logo.
+  const active = f.q || f.mine !== 'all' || f.code || f.status;
+  const fbox = el('details', { class: 'fbox', open: matchMedia('(min-width: 981px)').matches || null },
+    el('summary', null, 'Busca e filtros', active ? el('span', { class: 'on' }, 'ativos') : null), el('div', { class: 'toolbar' }, filters));
+  main.append(el('div', { class: 'triage' },
+    el('aside', { class: 'rail', 'aria-label': 'Andamento e filtros' }, prog, fbox),
+    el('div', { class: 'flow' }, S._absNote, legend(), count, list)));
   updAbsNote();
   S._prog = prog;
   updateProgress(prog);
@@ -495,20 +584,21 @@ function updateProgress(p = S._prog) {
   const n = S.articles.length, ed = editable();
   const done = ed ? S.articles.filter(a => a.mine).length
     : S.articles.filter(a => a.status && !['pendente', 'aguardando_revisor', 'aguardando_desempate'].includes(a.status)).length;
-  const who = !ed ? 'Com situação final' : acting() || viewing() ? userName(S.targetId) + ' decidiu' : 'Você decidiu';
-  const pct = n ? done / n * 100 : 0;
-  p.replaceChildren(el('div', { class: 'prog-txt' }, el('span', null, who), el('b', null, done, el('small', null, ' de ' + n)), el('span', { class: 'pct' }, Math.round(pct) + '%')),
-    trace(pct, who + ': ' + done + ' de ' + n + ' artigos'));
+  const who = !ed ? 'Com situação final' : acting() || viewing() ? t('{nome} decidiu', { nome: userName(S.targetId) }) : 'Você decidiu';
+  let c;
+  if (ed) { c = { I: 0, M: 0, E: 0, U: 0 }; S.articles.forEach(a => { c[a.mine ? a.mine.dec : 'U']++; }); c.done = done; }
+  else c = finalCounts(S.articles);
+  p.update(who, c, n, !!p._drawn); p._drawn = true;
 }
 
 function renderList(list, count) {
   if (S.mode === 'leitura') return renderReader(list, count);
   const rows = S.articles.filter(matches);
-  count.textContent = rows.length + ' de ' + S.articles.length + ' artigos';
+  count.textContent = t('{a} de {b} artigos', { a: rows.length, b: S.articles.length });
   list.replaceChildren();
   if (!rows.length) { list.append(el('p', { class: 'count' }, 'Nenhum artigo com esses filtros.')); return; }
   rows.slice(0, S.limit).forEach(a => list.append(buildCard(a)));
-  if (rows.length > S.limit) list.append(el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', onclick: () => { S.limit += PAGE; renderList(list, count); } }, 'Mostrar mais ' + Math.min(PAGE, rows.length - S.limit))));
+  if (rows.length > S.limit) list.append(el('div', { class: 'row' }, el('button', { class: 'btn', type: 'button', onclick: () => { S.limit += PAGE; renderList(list, count); } }, t('Mostrar mais {n}', { n: Math.min(PAGE, rows.length - S.limit) }))));
 }
 
 /* ---------- leitura: um artigo por vez ---------- */
@@ -528,14 +618,14 @@ function renderReader(list, count) {
   S._list = list; S._count = count;
   const rows = readerRows();
   list.replaceChildren();
-  if (!rows.length) { count.textContent = '0 de ' + S.articles.length + ' artigos'; list.append(el('p', { class: 'count' }, 'Nenhum artigo com esses filtros.')); return; }
+  if (!rows.length) { count.textContent = t('{a} de {b} artigos', { a: 0, b: S.articles.length }); list.append(el('p', { class: 'count' }, 'Nenhum artigo com esses filtros.')); return; }
   let i = rows.findIndex(a => a.id === S.cur);
   if (i < 0) i = Math.min(S.curIdx, rows.length - 1);
   S.cur = rows[i].id; S.curIdx = i;
-  count.textContent = rows.length + ' de ' + S.articles.length + ' artigos com esses filtros';
+  count.textContent = t('{a} de {b} artigos com esses filtros', { a: rows.length, b: S.articles.length });
   const nav = (cls) => el('div', { class: 'readnav ' + cls },
     el('button', { class: 'btn', type: 'button', disabled: i === 0, onclick: () => readerGo(-1) }, 'Anterior'),
-    el('span', { class: 'pos' }, el('b', null, i + 1), ' de ' + rows.length),
+    el('span', { class: 'pos' }, el('b', null, i + 1), t(' de {n}', { n: rows.length })),
     el('button', { class: 'btn pri', type: 'button', onclick: () => readerGo(1) }, 'Próximo'));
   const card = buildCard(rows[i]); card.classList.add('reading');
   list.append(nav('top'), card, nav('bottom'),
@@ -573,14 +663,14 @@ function othersBox(a, exclude) {
 }
 // Busca o resumo de um artigo só, sob demanda (admin). Respeita os mesmos limites das bases.
 async function fetchOneAbstract(a, btn) {
-  btn.disabled = true; btn.textContent = 'Buscando…';
+  btn.disabled = true; btn.textContent = t('Buscando…');
   try {
     const r = await api('/api/articles/' + a.id + '/abstract/fetch', { method: 'POST', body: {} });
     if (r.authors) a.authors = r.authors;
-    if (r.found) { a.abstract = r.abstract; toast('Resumo encontrado' + (r.source ? ' no ' + r.source : '') + '.'); }
-    else { a._absTried = true; toast('Nenhuma base tem o resumo deste artigo' + (r.errors && r.errors.length ? ' (algumas não responderam; tente mais tarde)' : '') + '. Ele pode vir de um .bib.', false, 5000); }
+    if (r.found) { a.abstract = r.abstract; toast(r.source ? t('Resumo encontrado no {fonte}.', { fonte: r.source }) : 'Resumo encontrado.'); }
+    else { a._absTried = true; toast(r.errors && r.errors.length ? 'Nenhuma base tem o resumo deste artigo (algumas não responderam; tente mais tarde). Ele pode vir de um .bib.' : 'Nenhuma base tem o resumo deste artigo. Ele pode vir de um .bib.', false, 5000); }
     refreshCard(a); updAbsNote();
-  } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = 'Buscar resumo pelo DOI'; }
+  } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = t('Buscar resumo pelo DOI'); }
 }
 function missingAbs(a) {
   const admin = me().canAdmin && !viewing();
@@ -595,7 +685,7 @@ function abstractEl(a) {
   if (!a.abstract) return missingAbs(a);
   if (S.mode === 'leitura') return el('div', { class: 'abs full' }, hl(a.abstract));
   const box = el('div', { class: 'abs clamp' }, hl(a.abstract));
-  const btn = el('button', { class: 'link sm', type: 'button', onclick: () => { const c = box.classList.toggle('clamp'); btn.textContent = c ? 'Ler resumo completo' : 'Recolher resumo'; } }, 'Ler resumo completo');
+  const btn = el('button', { class: 'link sm', type: 'button', onclick: () => { const c = box.classList.toggle('clamp'); btn.textContent = t(c ? 'Ler resumo completo' : 'Recolher resumo'); } }, 'Ler resumo completo');
   return [box, a.abstract.length > 320 ? btn : null];
 }
 function fillCard(card, a) {
@@ -619,7 +709,8 @@ function fillCard(card, a) {
   card.className = 'card ' + (a.mine ? a.mine.dec : '') + (S.mode === 'leitura' ? ' reading' : '');
   const m = a.mine, ro = viewing();
   const decbar = el('div', { class: 'decbar' + (ro ? ' ro' : ''), role: 'group', 'aria-label': 'Decisão' },
-    ['I', 'E', 'M'].map(d => el('button', { type: 'button', class: d, disabled: ro, 'aria-pressed': String(!!m && m.dec === d), onclick: () => chooseDec(a, d) }, DEC[d])),
+    ['I', 'E', 'M'].map(d => el('button', { type: 'button', class: d, disabled: ro, 'aria-pressed': String(!!m && m.dec === d), 'aria-keyshortcuts': S.mode === 'leitura' && !ro ? KEY[d] : null, onclick: () => chooseDec(a, d) }, DEC[d],
+      S.mode === 'leitura' && !ro ? el('kbd', { 'aria-hidden': 'true' }, KEY[d]) : null)),
     ro ? null : el('button', { type: 'button', class: 'U', title: 'Remove a decisão (volta a indefinido)', onclick: () => chooseDec(a, null) }, 'Limpar'));
   const chips = (kind, label) => el('div', { class: 'codes' + (ro ? ' ro' : '') }, el('span', { class: 'grp' }, label),
     S.rb.criteria.filter(c => c.kind === kind && (!ro || (m && m.codes.includes(c.id)))).map(c => el('button', { type: 'button', class: 'chip ' + kind, disabled: ro, title: c.id + ' · ' + (c.full || c.short), 'aria-pressed': String(!!m && m.codes.includes(c.id)), onclick: () => toggleCode(a, c.id) }, c.id + ' ' + c.short)));
@@ -631,13 +722,13 @@ function fillCard(card, a) {
     const main = m.dec, other = main === 'I' ? 'E' : 'I';
     parts.push(chips(main, main === 'I' ? 'Inclusão' : 'Exclusão'));
     const hasOther = m.codes.some(c => c[0] === other);
-    parts.push(el('details', { class: 'leg', open: hasOther }, el('summary', null, 'Códigos de ' + (other === 'I' ? 'inclusão' : 'exclusão')), chips(other, other === 'I' ? 'Inclusão' : 'Exclusão')));
+    parts.push(el('details', { class: 'leg', open: hasOther }, el('summary', null, other === 'I' ? 'Códigos de inclusão' : 'Códigos de exclusão'), chips(other, other === 'I' ? 'Inclusão' : 'Exclusão')));
   }
   if (showOthers() && a.others !== undefined) parts.push(othersBox(a, S.targetId), el('div', { class: 'final' }, 'Situação: ', el('b', null, STATUS[a.status] || a.status)));
   put(card, parts, tail);
 }
 function commentBox(a) {
-  const ta = el('textarea', { class: 'nc', placeholder: acting() ? 'Comentário em nome de ' + userName(S.targetId) + '…' : 'Escreva um comentário…', maxlength: '4000', 'aria-label': 'Novo comentário' });
+  const ta = el('textarea', { class: 'nc', placeholder: acting() ? t('Comentário em nome de {nome}…', { nome: userName(S.targetId) }) : 'Escreva um comentário…', maxlength: '4000', 'aria-label': 'Novo comentário' });
   ta.value = a._draft || ''; ta.addEventListener('input', () => { a._draft = ta.value; });
   const send = async () => {
     const text = ta.value.trim(); if (!text) return;
@@ -711,55 +802,58 @@ function viewResumo(main) {
   const sum = (...k) => k.reduce((s, x) => s + (cnt[x] || 0), 0);
   const kp = [[n, 'artigos'], [sum('incluido_consenso', 'incluido_desempate'), 'incluídos'], [sum('excluido_consenso', 'excluido_desempate'), 'excluídos'],
     [sum('talvez_desempate', 'duvida_consenso'), 'em dúvida'], [sum('aguardando_desempate', 'aguardando_revisor', 'pendente'), 'pendentes']];
+  const ov = decanterEl('Situação final dos artigos');
+  ov.update('Com situação final', finalCounts(S.articles), n, false);
   const bars = el('div');
   users.forEach(u => {
     const c = { I: 0, E: 0, M: 0 }; S.articles.forEach(a => { const d = dec(a)[u.id]; if (d) c[d]++; });
     const U = n - c.I - c.E - c.M;
     const stack = el('div', { class: 'stack' });
     [['I', c.I, 'Incluiu'], ['E', c.E, 'Excluiu'], ['M', c.M, 'Talvez'], ['U', U, 'Sem decisão']].forEach(([k, v, nm]) => {
-      if (!v) return; const i = el('i', { class: k, title: u.name + ': ' + nm + ' ' + v }, v / n >= 0.05 ? el('span', null, v) : null); i.style.flex = v; stack.append(i);
+      if (!v) return; const i = el('i', { class: k, title: u.name + ': ' + t(nm) + ' ' + v }, v / n >= 0.05 ? el('span', null, v) : null); i.style.flex = v; stack.append(i);
     });
     bars.append(el('div', { class: 'brow' }, el('span', null, u.name), stack));
   });
   const rows = Object.entries(STATUS).filter(([k]) => cnt[k]).map(([k, nm]) => el('tr', null, el('td', null, nm), el('td', { class: 'nw' }, cnt[k])));
   main.append(
-    el('div', { class: 'kpis' }, kp.map(([v, t], i) => el('div', { class: 'kpi k' + i }, el('b', null, v), el('span', null, t)))),
+    el('div', { class: 'overview' }, ov, el('div', { class: 'ovside' },
+      el('div', { class: 'kpis' }, kp.map(([v, t], i) => el('div', { class: 'kpi k' + i }, el('b', null, v), el('span', null, t)))),
+      el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Decisões por revisor'), users.length ? bars : el('p', { class: 'meta' }, 'Ninguém faz triagem nesta revisão ainda.'),
+        el('div', { class: 'legend' }, [['I', 'Incluiu'], ['E', 'Excluiu'], ['M', 'Talvez'], ['U', 'Sem decisão']].map(([k, t]) => el('span', null, el('s', { class: k }), t)))))),
     el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Situação final'),
-      rows.length ? el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, el('th', null, 'Situação'), el('th', null, 'Artigos'))), el('tbody', null, rows))) : el('p', { class: 'meta' }, 'Ainda não há artigos.')),
-    el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Decisões por revisor'), users.length ? bars : el('p', { class: 'meta' }, 'Ninguém faz triagem nesta revisão ainda.'),
-      el('div', { class: 'legend' }, [['I', 'Incluiu'], ['E', 'Excluiu'], ['M', 'Talvez'], ['U', 'Sem decisão']].map(([k, t]) => el('span', null, el('s', { class: k }), t)))));
+      rows.length ? el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, el('th', null, 'Situação'), el('th', null, 'Artigos'))), el('tbody', null, rows))) : el('p', { class: 'meta' }, 'Ainda não há artigos.')));
 }
 
 /* ---------- log ---------- */
 function describe(r) {
-  const d = r.detail || {}; const lab = (x) => (x ? DEC[x] : 'indefinido'); const cs = (x) => (x && x.length ? x.join(', ') : '—');
+  const d = r.detail || {}; const lab = (x) => t(x ? DEC[x] : 'indefinido'); const cs = (x) => (x && x.length ? x.join(', ') : '—');
   switch (r.action) {
     case 'decisao': {
-      const t = [lab(d.de) + ' → ' + lab(d.para)];
-      if (JSON.stringify(d.codigos_de) !== JSON.stringify(d.codigos_para)) t.push('códigos: ' + cs(d.codigos_de) + ' → ' + cs(d.codigos_para));
-      return t.join('; ');
+      const parts = [lab(d.de) + ' → ' + lab(d.para)];
+      if (JSON.stringify(d.codigos_de) !== JSON.stringify(d.codigos_para)) parts.push(t('códigos: {a} → {b}', { a: cs(d.codigos_de), b: cs(d.codigos_para) }));
+      return parts.join('; ');
     }
     case 'importacao':
-      if (d.campo === 'carga') return 'Carga inicial: ' + d.artigos + ' artigos (' + d.origem + ')';
-      if (d.campo === 'resumos') return 'Resumos importados: ' + d.artigos + ' artigos (' + d.origem + ')';
-      if (d.campo === 'comentario') return 'Comentário importado: ' + d.texto;
-      return 'Importado: ' + lab(d.para) + (d.codigos && d.codigos.length ? '; códigos: ' + d.codigos.join(', ') : '');
-    case 'importacao_bib': return (d.arquivos || []).join(', ') + ': ' + d.importados + ' importados, ' + d.ignorados + ' ignorados como duplicados' + (d.com_resumo_no_bib != null ? ', ' + d.com_resumo_no_bib + ' com resumo no .bib' : '') + (d.resumos_completados ? ', ' + d.resumos_completados + ' resumos completados' : '');
-    case 'resumo_buscado': return 'Encontrado' + (d.fonte ? ' no ' + d.fonte : '');
-    case 'resumos_buscados': return d.encontrados + ' de ' + d.procurados + ' encontrados' + (d.fontes && Object.keys(d.fontes).length ? ' (' + Object.entries(d.fontes).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '') + (d.erros && d.erros.length ? '; falhas: ' + d.erros.join('; ') : '');
-    case 'duplicado_marcado': return d.duplicado + ' é duplicado de ' + d.mantido;
-    case 'duplicado_desfeito': return d.artigo + ' voltou para a triagem';
+      if (d.campo === 'carga') return t('Carga inicial: {n} artigos ({origem})', { n: d.artigos, origem: t(d.origem) });
+      if (d.campo === 'resumos') return t('Resumos importados: {n} artigos ({origem})', { n: d.artigos, origem: t(d.origem) });
+      if (d.campo === 'comentario') return t('Comentário importado: {texto}', { texto: d.texto });
+      return t('Importado: {dec}', { dec: lab(d.para) }) + (d.codigos && d.codigos.length ? t('; códigos: {c}', { c: d.codigos.join(', ') }) : '');
+    case 'importacao_bib': return (d.arquivos || []).join(', ') + ': ' + t('{a} importados, {b} ignorados como duplicados', { a: d.importados, b: d.ignorados }) + (d.com_resumo_no_bib != null ? t(', {n} com resumo no .bib', { n: d.com_resumo_no_bib }) : '') + (d.resumos_completados ? t(', {n} resumos completados', { n: d.resumos_completados }) : '');
+    case 'resumo_buscado': return d.fonte ? t('Encontrado no {fonte}', { fonte: d.fonte }) : t('Encontrado');
+    case 'resumos_buscados': return t('{a} de {b} encontrados', { a: d.encontrados, b: d.procurados }) + (d.fontes && Object.keys(d.fontes).length ? ' (' + Object.entries(d.fontes).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '') + (d.erros && d.erros.length ? t('; falhas: {e}', { e: d.erros.join('; ') }) : '');
+    case 'duplicado_marcado': return t('{a} é duplicado de {b}', { a: d.duplicado, b: d.mantido });
+    case 'duplicado_desfeito': return t('{a} voltou para a triagem', { a: d.artigo });
     case 'nao_duplicado': return cs(d.artigos);
     case 'comentario_criado': case 'comentario_removido': return d.texto;
     case 'comentario_editado': return d.de + ' → ' + d.para;
-    case 'revisao_criada': return d.nome + (d.criterios && d.criterios.length ? ' (critérios ' + d.criterios.join(', ') + ')' : '');
-    case 'revisao_alterada': return d.nome_de !== d.nome_para ? d.nome_de + ' → ' + d.nome_para : 'Descrição alterada';
-    case 'criterios_alterados': return ['incluidos', 'editados', 'removidos'].filter(k => d[k] && d[k].length).map(k => k + ': ' + d[k].join(', ')).join('; ');
-    case 'membro_adicionado': return d.usuario + ' como ' + (ROLE[d.papel] || d.papel).toLowerCase() + (d.desempate ? ' de desempate' : '');
+    case 'revisao_criada': return d.nome + (d.criterios && d.criterios.length ? t(' (critérios {c})', { c: d.criterios.join(', ') }) : '');
+    case 'revisao_alterada': return d.nome_de !== d.nome_para ? d.nome_de + ' → ' + d.nome_para : t('Descrição alterada');
+    case 'criterios_alterados': return ['incluidos', 'editados', 'removidos'].filter(k => d[k] && d[k].length).map(k => t(k) + ': ' + d[k].join(', ')).join('; ');
+    case 'membro_adicionado': return t('{u} como {papel}', { u: d.usuario, papel: t(ROLE[d.papel] || d.papel).toLowerCase() + (d.desempate ? t(' de desempate') : '') });
     case 'membro_alterado': return d.usuario + ': ' + Object.entries(d.mudancas || {}).map(([k, v]) => k + ' ' + v.de + ' → ' + v.para).join('; ');
     case 'membro_removido': return d.usuario;
     case 'usuario_criado': return d.usuario + ' (' + d.nome + ')';
-    case 'revisao_excluida': return d.nome + ': ' + d.artigos + ' artigos, ' + d.decisoes + ' decisões';
+    case 'revisao_excluida': return d.nome + ': ' + t('{a} artigos, {b} decisões', { a: d.artigos, b: d.decisoes });
     case 'publicacao': return 'Decisões e comentários liberados para todos os revisores';
     case 'despublicacao': return 'Cada revisor volta a ver apenas o que escolheu';
     default: return '';
@@ -775,10 +869,10 @@ function viewLog(main) {
   const L = S.log;
   const tbody = el('tbody'); const count = el('div', { class: 'count' }); const more = el('div', { class: 'row' });
   const draw = () => {
-    count.textContent = L.rows.length + ' de ' + L.total + ' registros';
+    count.textContent = t('{a} de {b} registros', { a: L.rows.length, b: L.total });
     tbody.replaceChildren(...L.rows.map(r => el('tr', null,
       el('td', { class: 'nw' }, fmt(r.ts)),
-      el('td', null, r.actor || 'Sistema', r.behalf ? el('div', { class: 'meta' }, 'em nome de ' + r.behalf) : null),
+      el('td', null, r.actor || 'Sistema', r.behalf ? el('div', { class: 'meta' }, t('em nome de {nome}', { nome: r.behalf })) : null),
       el('td', null, ACTION[r.action] || r.action),
       el('td', null, r.art ? el('a', { href: '#/r/' + S.rid + '/triagem', onclick: (e) => { e.preventDefault(); S.f = { ...FILTERS(), q: r.art }; go('#/r/' + S.rid + '/triagem'); } }, r.art) : '—',
         r.title ? el('div', { class: 'meta' }, r.title.length > 90 ? r.title.slice(0, 90) + '…' : r.title) : null),
@@ -813,13 +907,13 @@ function viewArticles(main) {
   const chosen = el('div', { class: 'meta' });
   input.addEventListener('change', () => { chosen.textContent = input.files.length ? [...input.files].map(f => f.name).join(', ') : ''; analyze.disabled = !input.files.length; impBox.replaceChildren(); });
   const analyze = el('button', { class: 'btn pri', type: 'button', disabled: true, onclick: async () => {
-    analyze.disabled = true; analyze.textContent = 'Analisando…';
+    analyze.disabled = true; analyze.textContent = t('Analisando…');
     try {
       const files = await Promise.all([...input.files].map(async f => ({ name: f.name, text: await f.text() })));
       const p = await api(R('/import/preview'), { method: 'POST', body: { files } });
       renderPreview(impBox, files, p);
     } catch (e) { toast(e.message, true); }
-    analyze.disabled = false; analyze.textContent = 'Analisar arquivos';
+    analyze.disabled = false; analyze.textContent = t('Analisar arquivos');
   } }, 'Analisar arquivos');
   main.append(
     el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Importar referências'),
@@ -846,12 +940,12 @@ function renderPreview(box, files, p) {
   const fetchCb = el('input', { type: 'checkbox', id: 'fetchmiss' }); fetchCb.checked = false;
   const absInfo = el('div', { class: 'absopt' });
   const upd = () => {
-    const n = p.total - skip.size; go.textContent = n ? 'Importar ' + plural(n, 'referência', 'referências') : 'Nada para importar'; go.disabled = !n;
+    const n = p.total - skip.size; go.textContent = n ? t('Importar {x}', { x: plural(n, 'referência', 'referências') }) : t('Nada para importar'); go.disabled = !n;
     const chosen = p.entries.filter(e => !skip.has(e.i));
     const noAbs = chosen.filter(e => !e.abstract), withDoi = noAbs.filter(e => e.doi).length;
-    put(absInfo, el('p', null, el('b', null, plural(chosen.length - noAbs.length, 'referência traz', 'referências trazem')), ' o resumo no próprio .bib' +
-        (noAbs.length ? '; ' + plural(noAbs.length, 'vem', 'vêm') + ' sem' + (withDoi < noAbs.length ? ' (' + (noAbs.length - withDoi) + ' sem DOI, que só um outro .bib completa)' : '') + '.' : '.')),
-      withDoi ? el('label', { class: 'chk', for: 'fetchmiss' }, fetchCb, 'Depois de importar, buscar pelo DOI só ' + (withDoi === 1 ? 'o resumo que falta' : 'os ' + withDoi + ' resumos que faltam') + ' (' + dur(absEta(withDoi)) + ', em segundo plano)') : null);
+    put(absInfo, el('p', null, el('b', null, plural(chosen.length - noAbs.length, 'referência traz', 'referências trazem')), t(' o resumo no próprio .bib') +
+        (noAbs.length ? t('; {x} sem', { x: plural(noAbs.length, 'vem', 'vêm') }) + (withDoi < noAbs.length ? t(' ({n} sem DOI, que só um outro .bib completa)', { n: noAbs.length - withDoi }) : '') + '.' : '.')),
+      withDoi ? el('label', { class: 'chk', for: 'fetchmiss' }, fetchCb, t('Depois de importar, buscar pelo DOI só {o} ({tempo}, em segundo plano)', { o: withDoi === 1 ? t('o resumo que falta') : t('os {n} resumos que faltam', { n: withDoi }), tempo: dur(absEta(withDoi)) })) : null);
   };
   const row = (e) => {
     const cb = el('input', { type: 'checkbox', 'aria-label': 'Importar' }); cb.checked = !skip.has(e.i);
@@ -859,15 +953,15 @@ function renderPreview(box, files, p) {
     return el('label', { class: 'irow' + (e.dup ? ' dup' : '') }, cb,
       el('div', null, el('div', { class: 'it' }, e.title),
         el('div', { class: 'meta' }, [e.authors, e.journal, e.year, e.file].filter(Boolean).join('; ')),
-        e.dup ? el('div', { class: 'why' }, e.dup.kind === 'existing' ? 'Já está na revisão como ' + e.dup.ref + ': ' : 'Repete outra referência enviada (' + e.dup.file + '): ', el('i', null, e.dup.title), el('span', { class: 'reason' }, e.dup.reason)) : null,
-        e.dup && e.dup.fills ? el('div', { class: 'fills' }, 'Se não for importada, o resumo dela completa o de ' + e.dup.ref + ', que está sem resumo.') : null));
+        e.dup ? el('div', { class: 'why' }, e.dup.kind === 'existing' ? t('Já está na revisão como {ref}: ', { ref: e.dup.ref }) : t('Repete outra referência enviada ({f}): ', { f: e.dup.file }), el('i', null, e.dup.title), el('span', { class: 'reason' }, e.dup.reason)) : null,
+        e.dup && e.dup.fills ? el('div', { class: 'fills' }, t('Se não for importada, o resumo dela completa o de {ref}, que está sem resumo.', { ref: e.dup.ref })) : null));
   };
   go.addEventListener('click', async () => {
     go.disabled = true;
     try {
       const r = await api(R('/import'), { method: 'POST', body: { files, skip: [...skip], fetchMissing: fetchCb.checked } });
-      toast(plural(r.added, 'artigo importado', 'artigos importados') + ', ' + r.withAbstract + ' com resumo do .bib' + (r.completed ? ', ' + plural(r.completed, 'resumo completado', 'resumos completados') : '') +
-        (r.queued ? '. Buscando ' + plural(r.queued, 'resumo', 'resumos') + ' pelo DOI (' + dur(r.eta) + ').' : '.'), false, r.queued ? 6000 : 2500);
+      toast(t('{a}, {b} com resumo do .bib', { a: plural(r.added, 'artigo importado', 'artigos importados'), b: r.withAbstract }) + (r.completed ? ', ' + plural(r.completed, 'resumo completado', 'resumos completados') : '') +
+        (r.queued ? t('. Buscando {x} pelo DOI ({tempo}).', { x: plural(r.queued, 'resumo', 'resumos'), tempo: dur(r.eta) }) : '.'), false, r.queued ? 6000 : 2500);
       await reloadReview(); render();
     } catch (e) { toast(e.message, true); upd(); }
   });
@@ -881,7 +975,7 @@ function renderPreview(box, files, p) {
       fills ? el('div', { class: 'ok' }, el('b', null, fills), el('span', null, 'completam resumos')) : null,
       p.skipped ? el('div', null, el('b', null, p.skipped), el('span', null, 'sem título, ignoradas')) : null),
     dups.length ? el('div', null, el('h3', null, 'Possíveis duplicados'), el('p', { class: 'meta' }, 'Desmarcados: não serão importados. Marque os que forem artigos diferentes.'), el('div', { class: 'ilist' }, dups.map(row))) : null,
-    fresh.length ? el('details', { open: fresh.length <= 30 }, el('summary', null, 'Referências novas (' + fresh.length + ')'), el('div', { class: 'ilist' }, fresh.map(row))) : null,
+    fresh.length ? el('details', { open: fresh.length <= 30 }, el('summary', null, t('Referências novas ({n})', { n: fresh.length })), el('div', { class: 'ilist' }, fresh.map(row))) : null,
     absInfo, el('div', { class: 'row' }, go)));
 }
 
@@ -895,17 +989,17 @@ async function drawAbstracts(box) {
   let runLine = null;
   if (j && j.running) {
     const end = new Date(new Date(j.started_at).getTime() + j.eta * 1000);
-    runLine = el('p', { class: 'running' }, 'Buscando' + (j.origin === 'importacao' ? ' os resumos que faltaram na importação' : '') + (j.phase ? ', agora no ' + j.phase : '') + '. ',
-      el('b', null, plural(j.found, 'resumo encontrado', 'resumos encontrados')), ' de ' + j.total + ' procurados. Começou às ' + hhmm(new Date(j.started_at)) +
-      (end > new Date() ? '; termina até ' + hhmm(end) + '.' : '; está quase no fim.'));
+    runLine = el('p', { class: 'running' }, t(j.origin === 'importacao' ? 'Buscando os resumos que faltaram na importação' : 'Buscando') + (j.phase ? t(', agora no {f}', { f: j.phase }) : '') + '. ',
+      el('b', null, plural(j.found, 'resumo encontrado', 'resumos encontrados')), t(' de {n} procurados. Começou às {h}', { n: j.total, h: hhmm(new Date(j.started_at)) }) +
+      (end > new Date() ? t('; termina até {h}.', { h: hhmm(end) }) : t('; está quase no fim.')));
   }
   put(box, el('h2', { class: 'sec' }, 'Resumos'),
     el('p', { class: 'meta' }, 'Para buscar o resumo de um artigo pelo DOI (no OpenAlex, no PubMed, no Semantic Scholar e no Crossref), use o botão no próprio artigo, na triagem. Outra forma é reimportar um .bib com resumos: as referências que já estão na revisão completam o que falta.'),
-    el('div', { class: 'prog' }, el('div', { class: 'prog-txt' }, el('span', null, 'Com resumo'), el('b', null, have, el('small', null, ' de ' + d.total))), trace(d.total ? have / d.total * 100 : 0, 'Artigos com resumo')),
-    el('p', null, d.missing ? [el('b', null, plural(d.missing, 'artigo sem resumo', 'artigos sem resumo')), ', ' + (d.withDoi === d.missing ? 'todos com DOI.' : d.withDoi + ' com DOI. Os sem DOI só podem ser completados por .bib.')] : 'Todos os artigos têm resumo.'),
+    el('div', { class: 'prog' }, el('div', { class: 'prog-txt' }, el('span', null, 'Com resumo'), el('b', null, have, el('small', null, t(' de {n}', { n: d.total })))), trace(d.total ? have / d.total * 100 : 0, 'Artigos com resumo')),
+    el('p', null, d.missing ? [el('b', null, plural(d.missing, 'artigo sem resumo', 'artigos sem resumo')), ', ' + (d.withDoi === d.missing ? t('todos com DOI.') : t('{n} com DOI. Os sem DOI só podem ser completados por .bib.', { n: d.withDoi }))] : 'Todos os artigos têm resumo.'),
     runLine,
-    j && !j.running ? el('p', { class: 'meta' }, 'Última busca (' + fmt(j.finished_at) + '): ' + j.found + ' de ' + j.total + ' encontrados' +
-      (Object.keys(j.stats).length ? ' (' + Object.entries(j.stats).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '') + '.' + (j.errors.length ? ' Falhas: ' + j.errors.join('; ') + '.' : '')) : null);
+    j && !j.running ? el('p', { class: 'meta' }, t('Última busca ({d}): {a} de {b} encontrados', { d: fmt(j.finished_at), a: j.found, b: j.total }) +
+      (Object.keys(j.stats).length ? ' (' + Object.entries(j.stats).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '') + '.' + (j.errors.length ? t(' Falhas: {e}.', { e: j.errors.join('; ') }) : '')) : null);
   if (j && j.running) absPoll = setTimeout(async () => {
     if (!box.isConnected) return;
     drawAbstracts(box);
@@ -930,17 +1024,17 @@ async function loadDups(box, quiet) {
       el('div', { class: 'meta' }, plural(a.decisions, 'decisão', 'decisões') + ', ' + plural(a.comments, 'comentário', 'comentários')),
       el('button', { class: 'btn sm', type: 'button', onclick: async () => {
         const others = g.articles.filter(x => x.id !== a.id);
-        if (!(await confirmDlg('Manter ' + a.art, 'Os outros (' + others.map(x => x.art).join(', ') + ') saem da triagem como duplicados. As decisões deles ficam guardadas e dá para restaurar depois.', 'Manter este'))) return;
+        if (!(await confirmDlg(t('Manter {art}', { art: a.art }), t('Os outros ({lista}) saem da triagem como duplicados. As decisões deles ficam guardadas e dá para restaurar depois.', { lista: others.map(x => x.art).join(', ') }), 'Manter este'))) return;
         act({ keep: a.id, remove: others.map(x => x.id) }, 'Duplicados removidos da triagem.');
       } }, 'Manter este')))),
     el('div', { class: 'row' }, el('button', { class: 'btn quiet sm', type: 'button', onclick: () => act({ ignore: g.articles.map(x => x.id) }, 'Marcados como artigos diferentes.') }, 'Não são duplicados'))));
   put(box,
-    d.groups.length ? el('p', null, el('b', null, plural(d.groups.length, 'grupo', 'grupos') + ' de possíveis duplicados.')) : el('p', { class: 'meta ok' }, quiet ? 'Nenhum duplicado encontrado na última verificação.' : 'Nenhum duplicado encontrado.'),
+    d.groups.length ? el('p', null, el('b', null, plural(d.groups.length, 'grupo', 'grupos') + t(' de possíveis duplicados.'))) : el('p', { class: 'meta ok' }, quiet ? 'Nenhum duplicado encontrado na última verificação.' : 'Nenhum duplicado encontrado.'),
     groups,
-    d.hidden.length ? el('details', null, el('summary', null, 'Marcados como duplicados (' + d.hidden.length + ')'),
-      el('div', { class: 'tw' }, el('table', null, el('tbody', null, d.hidden.map(h => el('tr', null, el('td', { class: 'nw' }, h.art), el('td', null, h.title), el('td', { class: 'nw' }, 'duplicado de ' + (h.keep_art || '?')),
+    d.hidden.length ? el('details', null, el('summary', null, t('Marcados como duplicados ({n})', { n: d.hidden.length })),
+      el('div', { class: 'tw' }, el('table', null, el('tbody', null, d.hidden.map(h => el('tr', null, el('td', { class: 'nw' }, h.art), el('td', null, h.title), el('td', { class: 'nw' }, t('duplicado de {x}', { x: h.keep_art || '?' })),
         el('td', null, el('button', { class: 'btn sm', type: 'button', onclick: async () => {
-          try { await api(R('/duplicates/restore'), { method: 'POST', body: { id: h.id } }); toast(h.art + ' voltou para a triagem.'); await reloadReview(); loadDups(box); } catch (e) { toast(e.message, true); }
+          try { await api(R('/duplicates/restore'), { method: 'POST', body: { id: h.id } }); toast(t('{art} voltou para a triagem.', { art: h.art })); await reloadReview(); loadDups(box); } catch (e) { toast(e.message, true); }
         } }, 'Restaurar')))))))) : null);
 }
 
@@ -1003,17 +1097,17 @@ async function drawPeople(box) {
   const refresh = async (msg) => { if (msg) toast(msg); try { await reloadReview(); } catch (e) { toast(e.message, true); } drawPeople(box); };
   const patch = async (id, body) => { try { await api(R('/members/' + id), { method: 'PATCH', body }); refresh('Papel atualizado.'); } catch (e) { toast(e.message, true); drawPeople(box); } };
   const rows = data.members.map(u => {
-    const role = el('select', { 'aria-label': 'Papel de ' + u.name }, Object.entries(ROLE).map(([k, n]) => el('option', { value: k }, n))); role.value = u.role;
+    const role = el('select', { 'aria-label': t('Papel de {nome}', { nome: u.name }) }, Object.entries(ROLE).map(([k, n]) => el('option', { value: k }, n))); role.value = u.role;
     role.addEventListener('change', () => patch(u.id, { role: role.value }));
     const tb = el('input', { type: 'checkbox', 'aria-label': 'Desempate', disabled: u.role === 'viewer' }); tb.checked = u.tiebreaker;
     tb.addEventListener('change', () => patch(u.id, { tiebreaker: tb.checked }));
     const sc = el('input', { type: 'checkbox', 'aria-label': 'Faz triagem' }); sc.checked = u.screens;
     sc.addEventListener('change', () => patch(u.id, { screens: sc.checked }));
     const rm = el('button', { class: 'btn quiet sm', type: 'button', onclick: async () => {
-      if (!(await confirmDlg('Remover ' + u.name, u.name + ' deixa de ver esta revisão. As decisões e comentários já feitos ficam guardados no log, mas deixam de contar no consenso.', 'Remover'))) return;
-      try { await api(R('/members/' + u.id), { method: 'DELETE' }); refresh(u.name + ' saiu da revisão.'); if (u.id === S.user.id && !S.user.master) go('#/'); } catch (e) { toast(e.message, true); }
+      if (!(await confirmDlg(t('Remover {nome}', { nome: u.name }), t('{nome} deixa de ver esta revisão. As decisões e comentários já feitos ficam guardados no log, mas deixam de contar no consenso.', { nome: u.name }), 'Remover'))) return;
+      try { await api(R('/members/' + u.id), { method: 'DELETE' }); refresh(t('{nome} saiu da revisão.', { nome: u.name })); if (u.id === S.user.id && !S.user.master) go('#/'); } catch (e) { toast(e.message, true); }
     } }, 'Remover');
-    return el('tr', null, el('td', null, u.name, el('div', { class: 'meta' }, u.username + (u.active ? '' : ' (conta desativada)'))), el('td', null, role),
+    return el('tr', null, el('td', null, u.name, el('div', { class: 'meta' }, u.username + (u.active ? '' : t(' (conta desativada)')))), el('td', null, role),
       el('td', null, tb), el('td', null, u.role === 'admin' ? sc : el('span', { class: 'meta' }, u.role === 'reviewer' ? 'sim' : 'não')),
       el('td', { class: 'nw' }, u.decisions + ' / ' + data.total), el('td', { class: 'nw' }, u.comments), el('td', null, rm));
   });
@@ -1025,7 +1119,7 @@ async function drawPeople(box) {
     const isNew = !!nu.name.value.trim();
     try {
       const r = await api(R('/members'), { method: 'POST', body: { username: nu.username.value, role: nu.role.value, tiebreaker: nu.tb.checked, name: isNew ? nu.name.value : undefined, password: isNew ? nu.password.value : undefined } });
-      if (r.created) await dialog('Conta criada', ['Usuário: ' + nu.username.value.trim(), el('br'), 'Senha inicial: ' + nu.password.value, el('br'), 'Anote agora e envie à pessoa. Ela pode trocar a senha depois.'], [{ label: 'Ok', value: true, cls: 'pri' }]);
+      if (r.created) await dialog('Conta criada', [t('Usuário: {u}', { u: nu.username.value.trim() }), el('br'), t('Senha inicial: {p}', { p: nu.password.value }), el('br'), 'Anote agora e envie à pessoa. Ela pode trocar a senha depois.'], [{ label: 'Ok', value: true, cls: 'pri' }]);
       refresh('Pessoa adicionada.');
     } catch (e) { toast(e.message, true); }
   } }, 'Adicionar');
@@ -1054,18 +1148,18 @@ async function viewUsers(main) {
     const ac = el('input', { type: 'checkbox', 'aria-label': 'Ativa' }); ac.checked = u.active; ac.addEventListener('change', () => patch(u.id, { active: ac.checked }));
     const rs = el('button', { class: 'btn sm', type: 'button', onclick: async () => {
       const pw = el('input', { type: 'text', value: randomPw(), autocomplete: 'off' });
-      const ok = await dialog('Redefinir senha de ' + u.name, [field('Nova senha', pw, 'Anote e envie à pessoa; ela pode trocar depois.')], [{ label: 'Cancelar', value: false }, { label: 'Redefinir', value: true, cls: 'pri' }]);
+      const ok = await dialog(t('Redefinir senha de {nome}', { nome: u.name }), [field('Nova senha', pw, 'Anote e envie à pessoa; ela pode trocar depois.')], [{ label: 'Cancelar', value: false }, { label: 'Redefinir', value: true, cls: 'pri' }]);
       if (ok) patch(u.id, { password: pw.value }, 'Senha redefinida. As sessões dessa pessoa foram encerradas.');
     } }, 'Redefinir senha');
     return el('tr', null, el('td', null, nm, el('div', { class: 'meta' }, u.username)), el('td', null, ms), el('td', null, ac),
-      el('td', null, u.reviews.length ? u.reviews.map(r => el('div', { class: 'meta' }, el('a', { href: '#/r/' + r.id + '/triagem' }, r.name), ' (' + ROLE[r.role].toLowerCase() + ')')) : el('span', { class: 'meta' }, 'Nenhuma')),
+      el('td', null, u.reviews.length ? u.reviews.map(r => el('div', { class: 'meta' }, el('a', { href: '#/r/' + r.id + '/triagem' }, r.name), ' (' + t(ROLE[r.role]).toLowerCase() + ')')) : el('span', { class: 'meta' }, 'Nenhuma')),
       el('td', null, rs));
   });
   const nu = { username: el('input', { type: 'text', autocapitalize: 'none', maxlength: '32' }), name: el('input', { type: 'text', maxlength: '80' }), password: el('input', { type: 'text', value: randomPw(), autocomplete: 'off' }), master: el('input', { type: 'checkbox', id: 'nms' }) };
   const create = el('button', { class: 'btn pri', type: 'button', onclick: async () => {
     try {
       await api('/api/admin/users', { method: 'POST', body: { username: nu.username.value, name: nu.name.value, password: nu.password.value, master: nu.master.checked } });
-      await dialog('Conta criada', ['Usuário: ' + nu.username.value.trim(), el('br'), 'Senha inicial: ' + nu.password.value, el('br'), 'Anote agora e envie à pessoa.'], [{ label: 'Ok', value: true, cls: 'pri' }]);
+      await dialog('Conta criada', [t('Usuário: {u}', { u: nu.username.value.trim() }), el('br'), t('Senha inicial: {p}', { p: nu.password.value }), el('br'), 'Anote agora e envie à pessoa.'], [{ label: 'Ok', value: true, cls: 'pri' }]);
       main.replaceChildren(); viewUsers(main);
     } catch (e) { toast(e.message, true); }
   } }, 'Criar conta');
