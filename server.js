@@ -310,7 +310,16 @@ const routes = [];
 const route = (method, pattern, opts, fn) => routes.push({ method, re: new RegExp('^' + pattern + '$'), opts, fn });
 const ID = '(\\d+)';
 
-route('GET', '/api/health', { auth: false }, () => ({ ok: true }));
+// Versão = resumo do código que está rodando (servidor + public/). Serve para conferir se o deploy pegou a versão nova.
+const VERSION = (() => {
+  const files = ['server.js', 'db.js', 'bib.js', 'dedup.js', 'abstracts.js', 'apikeys.js'];
+  const walk = (d) => fs.readdirSync(path.join(__dirname, d), { withFileTypes: true })
+    .flatMap(e => e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]);
+  const h = crypto.createHash('sha256');
+  for (const f of [...files, ...walk('public')].sort()) h.update(f + '\0').update(fs.readFileSync(path.join(__dirname, f))).update('\0');
+  return h.digest('hex').slice(0, 10);
+})();
+route('GET', '/api/health', { auth: false }, () => ({ ok: true, versao: VERSION }));
 
 route('POST', '/api/login', { auth: false }, async (c) => {
   const username = String(c.body.username || '').trim().slice(0, 64);

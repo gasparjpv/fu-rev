@@ -1,6 +1,8 @@
 services:
   triagem:
     build: .
+    # Reconstrói a imagem a cada deploy (no Portainer, "Pull and redeploy" pega o código novo do Git).
+    pull_policy: build
     container_name: triagem
     restart: unless-stopped
     environment:
