@@ -85,15 +85,33 @@ function randomPw() {
 const put = (node, ...kids) => node.replaceChildren(...kids.flat(Infinity).filter(x => x != null && x !== false));
 const field = (label, input, hint) => el('div', { class: 'fld' }, el('label', null, label, input), hint ? el('small', null, hint) : null);
 
-// Símbolo da Unicamp e logo da Faculdade de Tecnologia; versões negativas no tema escuro.
+// Símbolo da Unicamp e logo da Faculdade de Tecnologia; versões negativas no tema escuro (o CSS mostra só a do tema atual).
 function logoEl(cls = 'logo') {
   return el('span', { class: cls },
-    el('picture', null,
-      el('source', { srcset: '/img/unicamp-neg.svg', media: '(prefers-color-scheme: dark)' }),
-      el('img', { class: 'sym', src: '/img/unicamp.svg', alt: 'Unicamp', width: '240', height: '269' })),
-    el('picture', null,
-      el('source', { srcset: '/img/ft-horizontal-neg.png', media: '(prefers-color-scheme: dark)' }),
-      el('img', { class: 'ft', src: '/img/ft-horizontal.png', alt: 'Faculdade de Tecnologia', width: '560', height: '128' })));
+    el('img', { class: 'sym on-light', src: '/img/unicamp.svg', alt: 'Unicamp', width: '240', height: '269' }),
+    el('img', { class: 'sym on-dark', src: '/img/unicamp-neg.svg', alt: 'Unicamp', width: '240', height: '269' }),
+    el('img', { class: 'ft on-light', src: '/img/ft-horizontal.png', alt: 'Faculdade de Tecnologia', width: '560', height: '128' }),
+    el('img', { class: 'ft on-dark', src: '/img/ft-horizontal-neg.png', alt: 'Faculdade de Tecnologia', width: '560', height: '128' }));
+}
+
+// Botão de tema: mostra o ícone do tema para o qual vai mudar (lua no claro, sol no escuro).
+function themeSwitch() {
+  const b = el('button', { type: 'button', class: 'themebtn' });
+  const draw = () => {
+    const dark = currentTheme() === 'dark';
+    const label = dark ? t('Usar tema claro') : t('Usar tema escuro');
+    b.setAttribute('aria-label', label); b.title = label;
+    b.replaceChildren(dark
+      ? svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' }, svg('circle', { cx: '12', cy: '12', r: '4' }),
+          svg('path', { d: 'M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4' }))
+      : svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' }, svg('path', { d: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z' })));
+  };
+  b.addEventListener('click', () => setTheme(currentTheme() === 'dark' ? 'light' : 'dark'));
+  // Um ouvinte por botão; sai sozinho quando o botão deixa a tela (a cada nova renderização).
+  const onChange = () => { if (!b.isConnected) document.removeEventListener('themechange', onChange); else draw(); };
+  document.addEventListener('themechange', onChange);
+  draw();
+  return b;
 }
 
 // Seletor de idioma: globo + bandeiras (arquivos locais; emojis de bandeira não aparecem no Windows).
@@ -205,7 +223,7 @@ function renderLogin(msg) {
   const p = el('input', { type: 'password', id: 'lp', autocomplete: 'current-password', required: true });
   const err = el('div', { class: 'err', role: 'alert' }, msg || '');
   const form = el('form', { class: 'loginbox' },
-    el('div', { class: 'loginlang' }, langSwitch()),
+    el('div', { class: 'loginlang' }, el('div', { class: 'prefs' }, langSwitch(), themeSwitch())),
     el('h2', null, 'Entrar'),
     el('label', { for: 'lu' }, 'Usuário'), u, el('label', { for: 'lp' }, 'Senha'), p,
     el('button', { class: 'btn pri', type: 'submit' }, 'Entrar'), err);
@@ -325,7 +343,7 @@ function render() {
         el('h1', null, inRev ? S.rb.review.name : 'Revisões sistemáticas')),
       el('div', { class: 'me' }, el('span', { class: 'avatar', 'aria-hidden': 'true' }, S.user.name.slice(0, 1)),
         el('div', { class: 'who' }, S.user.name, el('small', null, inRev ? S.va.role : (S.user.master ? 'Admin master' : ''))),
-        langSwitch(),
+        el('div', { class: 'prefs' }, langSwitch(), themeSwitch()),
         el('button', { class: 'btn quiet sm', type: 'button', onclick: changePassword }, 'Senha'),
         el('button', { class: 'btn quiet sm', type: 'button', onclick: logout }, 'Sair'))),
     el('div', { class: 'navrow' },

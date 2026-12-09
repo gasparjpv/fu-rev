@@ -31,8 +31,7 @@
   --leaf-sm:16px 6px 16px 6px;
   --ease:cubic-bezier(.3,.7,.2,1);
 }
-@media (prefers-color-scheme:dark){
-  :root{ color-scheme:dark;
+:root[data-theme="dark"]{ color-scheme:dark;
     --bg:#0f1620; --surface:#16202b; --soft:#1c2834; --line:#263443; --line-2:#344556;
     --ink:#e4e9ee; --ink2:#9aa8b6; --on:#0f1620;
     --red:#ff5a5f; --brand:#ff7a7e; --brand-2:#ff9b9e;
@@ -42,14 +41,14 @@
     --pend:#2c3a48;
     --ok:#86aef2; --err:#ff7a7e; --warn-bg:#3a2e12; --warn-ink:#f2deaa; --warn-line:#5a4919;
     --focus:#e4e9ee;
-  }
 }
 
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;min-height:100vh;background:var(--bg) url(/img/grain.svg);color:var(--ink);font:400 15px/1.55 var(--ui);font-optical-sizing:auto;-webkit-font-smoothing:antialiased}
-@media (prefers-color-scheme:dark){ body{background-image:none} }
+:root[data-theme="dark"] body{background-image:none}
 [hidden]{display:none!important}
+:root:not([data-theme="dark"]) .on-dark,:root[data-theme="dark"] .on-light{display:none!important}
 a{color:var(--inc);text-underline-offset:3px;text-decoration-thickness:1px}
 a:hover{color:var(--ink)}
 .wrap{max-width:1200px;margin:0 auto;padding:0 28px}
@@ -85,6 +84,10 @@ header.top{background:color-mix(in srgb,var(--surface) 94%,transparent);backdrop
 .lng:hover img{opacity:.85}
 .lng[aria-pressed="true"]{background:var(--soft);color:var(--ink)}
 .lng[aria-pressed="true"] img{opacity:1;filter:none}
+.themebtn{display:inline-grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink2);cursor:pointer;flex:none}
+.themebtn:hover{color:var(--ink);border-color:var(--line-2)}
+.themebtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.prefs{display:inline-flex;align-items:center;gap:6px}
 .loginlang{display:flex;justify-content:flex-end;margin-bottom:22px}
 .navrow{display:flex;align-items:flex-end;justify-content:space-between;gap:6px 16px;flex-wrap:wrap}
 .navrow nav.tabs{flex:1 1 auto;min-width:0}
@@ -112,7 +115,7 @@ main.wrap{padding-top:26px;padding-bottom:64px}
 .btn:hover{border-color:var(--ink);color:var(--ink)}
 .btn.pri{background:var(--brand);border-color:var(--brand);color:#fff}
 .btn.pri:hover{background:var(--brand-2);border-color:var(--brand-2);color:#fff}
-@media (prefers-color-scheme:dark){ .btn.pri,.btn.pri:hover{color:#16080a} }
+:root[data-theme="dark"] .btn.pri,:root[data-theme="dark"] .btn.pri:hover{color:#16080a}
 .btn.quiet{border-color:transparent;background:transparent;color:var(--ink2)}
 .btn.quiet:hover{background:var(--soft);color:var(--ink)}
 .btn.danger{color:#fff;background:var(--err);border-color:var(--err)}
@@ -333,7 +336,7 @@ h2.sec{font:600 19px/1.3 var(--read);color:var(--ink);margin:0 0 12px;letter-spa
 .stack i.M{background-color:var(--mb-layer);background-image:radial-gradient(circle,var(--surface) 1.1px,transparent 1.6px);background-size:5px 5px}
 .stack i.U{background:var(--pend)}
 .stack i span{position:absolute;left:8px;top:0;font:700 12.5px/26px var(--ui);color:var(--ink);font-style:normal;font-variant-numeric:tabular-nums}
-@media (prefers-color-scheme:dark){ .stack i span{color:#fff} .stack i.U span{color:var(--ink2)} }
+:root[data-theme="dark"] .stack i span{color:#fff} :root[data-theme="dark"] .stack i.U span{color:var(--ink2)}
 .legend{display:flex;flex-wrap:wrap;gap:16px;font-size:13.5px;color:var(--ink2);margin-top:12px}
 .legend s{display:inline-block;width:12px;height:12px;border-radius:6px 2px 6px 2px;margin-right:6px;text-decoration:none;vertical-align:-1px}
 .legend s.I{background:var(--inc-layer)} .legend s.E{background:var(--exc-layer)} .legend s.U{background:var(--pend);box-shadow:inset 0 0 0 1px var(--line-2)}
@@ -501,6 +504,7 @@ dialog input{width:100%;margin-top:6px}
   .me .who{display:none}
   .avatar{width:32px;height:32px;font-size:13.5px;margin-right:4px}
   .lang .globe{display:none}
+  .themebtn{width:44px;height:44px}
   .lng{min-height:40px;padding:3px 8px}
   .lng span{display:none}
   .vas{padding-bottom:6px;width:100%}

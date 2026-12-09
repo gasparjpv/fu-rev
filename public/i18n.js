@@ -33,7 +33,7 @@ const EN = {
   // geral
   'menos de 1 minuto': 'less than 1 minute', 'até {x}': 'up to {x}', 'minuto': 'minute', 'minutos': 'minutes',
   'Sessão expirada.': 'Session expired.', 'Erro {s}': 'Error {s}', 'Confirmar': 'Confirm', 'Cancelar': 'Cancel', 'Salvar': 'Save', 'Remover': 'Remove', 'Ok': 'OK',
-  'Idioma': 'Language', 'Faculdade de Tecnologia': 'School of Technology',
+  'Idioma': 'Language', 'Usar tema claro': 'Use light theme', 'Usar tema escuro': 'Use dark theme', 'Faculdade de Tecnologia': 'School of Technology',
   'Carregando…': 'Loading…', 'Procurando…': 'Searching…', 'Buscando…': 'Searching…', 'sim': 'yes', 'não': 'no', 'Nenhuma': 'None', 'Todos': 'All', 'Todas': 'All',
 
   // decantador
