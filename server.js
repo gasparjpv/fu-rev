@@ -12,6 +12,7 @@ const { findPairs, groupPairs } = require('./dedup');
 const { findAbstracts, queueWaitMs, GLOBAL_GAP } = require('./abstracts');
 const apiKeys = require('./apikeys');
 const { findPdf, fetchBibtex, isPdf, MAX_PDF } = require('./pdfs');
+const latex = require('./latex');
 
 const PORT = Number(process.env.PORT) || 3000;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === 'true';
@@ -29,7 +30,7 @@ const bad = (m) => new HttpError(400, m);
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
 // Formatos já comprimidos: gzip só gastaria CPU.
-const NO_GZIP = /^(application\/(pdf|octet-stream)|image\/(png|webp)|font\/(woff2|ttf))/;
+const NO_GZIP = /^(application\/(pdf|octet-stream|zip)|image\/(png|webp)|font\/(woff2|ttf))/;
 function send(req, res, status, body, headers = {}) {
   const isBuf = Buffer.isBuffer(body);
   let data = isBuf ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
@@ -40,7 +41,7 @@ function send(req, res, status, body, headers = {}) {
 }
 
 const SEC_HEADERS = {
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; font-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; font-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' https://www.overleaf.com",
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
@@ -137,7 +138,7 @@ function access(user, rid) {
   const role = m ? m.role : null;
   const canAdmin = !!user.master || role === 'admin';
   const canScreen = !!m && (role === 'reviewer' || (role === 'admin' && !!m.screens));
-  return { r, m, role, canAdmin, canScreen, tiebreaker: !!(m && m.tiebreaker && canScreen), seesAll: canAdmin || role === 'viewer' || !!r.published };
+  return { r, m, role, canAdmin, canScreen, tiebreaker: !!(m && m.tiebreaker && canScreen), seesAll: canAdmin || role === 'viewer' || !!r.published || r.stage >= SYNTH };
 }
 const needAdmin = (ax) => { if (!ax.canAdmin) throw new HttpError(403, 'Acesso restrito ao administrador desta revisão.'); };
 
@@ -164,8 +165,10 @@ function computeStatus(decs, primaries, tiebreakers) {
   return { status: t === 'I' ? 'incluido_desempate' : t === 'E' ? 'excluido_desempate' : 'talvez_desempate', conflict: true };
 }
 
-/* ---------- etapas: 1 = título e resumo, 2 = texto completo ---------- */
-const MAX_STAGE = 2;
+/* ---------- etapas: 1 = título e resumo, 2 = texto completo, 3 = síntese ---------- */
+// A síntese não é de triagem: não tem decisões nem desempate; todos veem os comentários e anotações de todos
+// e de lá sai o kit LaTeX (modelo de revista + .bib + rascunho) para o Overleaf.
+const MAX_STAGE = 3, SYNTH = 3;
 // Passam sozinhos só os incluídos; os em dúvida (talvez) entram um a um, depois de discutidos em colegiado.
 const PASS = new Set(['incluido_consenso', 'incluido_desempate']);
 // Situação final de cada artigo numa etapa (só entre os artigos da etapa; ids = null → todos).
@@ -238,7 +241,7 @@ function buildArticles(ax, target, screener, stage = ax.r.stage) {
   const primaries = users.filter(u => !u.tiebreaker).map(u => u.id);
   const tbs = users.filter(u => u.tiebreaker).map(u => u.id);
   const names = Object.fromEntries(db.prepare('SELECT id,name FROM users').all().map(u => [u.id, u.name]));
-  const arts = db.prepare('SELECT id,art_code AS art,title,year,journal,doi,source,url,scholar,abstract,authors FROM articles WHERE review_id=? AND dup_of IS NULL ORDER BY id').all(rid)
+  const arts = db.prepare("SELECT id,art_code AS art,title,year,journal,doi,source,url,scholar,abstract,authors,bibtex<>'' AS has_bib FROM articles WHERE review_id=? AND dup_of IS NULL ORDER BY id").all(rid)
     .filter(a => !members || members.has(a.id));
   const decRows = db.prepare('SELECT d.article_id,d.user_id,d.dec,d.codes,d.updated_at FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.stage=?').all(rid, stage);
   const byArt = new Map();
@@ -256,6 +259,15 @@ function buildArticles(ax, target, screener, stage = ax.r.stage) {
     if (all || n.user_id === target.id) notes.set(n.article_id, (notes.get(n.article_id) || 0) + 1);
   }
   const nr = notRetrieved(rid, stage);
+  const synth = stage === SYNTH, history = new Map();
+  if (synth) {
+    for (const c of db.prepare('SELECT c.id,c.article_id,c.user_id,c.text,c.created_at,c.edited_at,c.stage FROM comments c JOIN articles a ON a.id=c.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND c.stage<? ORDER BY c.stage, c.id').all(rid, stage)) {
+      if (!history.has(c.article_id)) history.set(c.article_id, []);
+      history.get(c.article_id).push({ id: c.id, stage: c.stage, user_id: c.user_id, user: names[c.user_id], text: c.text, created_at: c.created_at, edited_at: c.edited_at });
+    }
+    notes.clear();
+    for (const n of db.prepare('SELECT n.article_id FROM annotations n JOIN articles a ON a.id=n.article_id WHERE a.review_id=?').all(rid)) notes.set(n.article_id, (notes.get(n.article_id) || 0) + 1);
+  }
   const canQueue = ax.tiebreaker || ax.canAdmin || ax.role === 'viewer' || !!(screener && screener.tiebreaker);
   // Quem passa para a etapa seguinte (só para quem vê a situação final de todos).
   const picks = all && stage < MAX_STAGE ? picksOf(rid, stage + 1) : null;
@@ -266,6 +278,7 @@ function buildArticles(ax, target, screener, stage = ax.r.stage) {
     const mine = screener && m[target.id] ? { dec: m[target.id].dec, codes: JSON.parse(m[target.id].codes), updated_at: m[target.id].updated_at } : null;
     const p = pdfs.get(a.id);
     const o = { ...a, mine, unavailable: un ? { reason: un.reason, by: un.user_id, at: un.ts } : null, comments: comByArt.get(a.id) || [], pdf: p ? { name: p.filename, size: p.size, source: p.source, by: p.uploaded_by, at: p.uploaded_at } : null, notes: notes.get(a.id) || 0 };
+    if (synth) { o.history = history.get(a.id) || []; o.bib = !!a.has_bib; return o; }
     if (canQueue && st.conflict) o.queue = true;
     if (all) {
       o.status = st.status;
@@ -281,7 +294,7 @@ function reviewSummary(user, r) {
   const members = toScreen(r.id, r.stage);
   const n = members ? members.size : db.prepare('SELECT COUNT(*) n FROM articles WHERE review_id=? AND dup_of IS NULL').get(r.id).n;
   const screens = !!m && (m.role === 'reviewer' || (m.role === 'admin' && !!m.screens));
-  const done = screens ? db.prepare('SELECT d.article_id FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.user_id=? AND d.stage=?').all(r.id, user.id, r.stage).filter(d => !members || members.has(d.article_id)).length : null;
+  const done = screens && r.stage !== SYNTH ? db.prepare('SELECT d.article_id FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.user_id=? AND d.stage=?').all(r.id, user.id, r.stage).filter(d => !members || members.has(d.article_id)).length : null;
   const people = db.prepare('SELECT COUNT(*) n FROM members m JOIN users u ON u.id=m.user_id WHERE m.review_id=? AND u.active=1').get(r.id).n;
   return { id: r.id, name: r.name, description: r.description, published: !!r.published, stage: r.stage, created_at: r.created_at, role: m ? m.role : null, tiebreaker: !!(m && m.tiebreaker), screens, articles: n, done, people };
 }
@@ -395,14 +408,15 @@ const ID = '(\\d+)';
 
 // Versão = resumo do código que está rodando (servidor + public/). Serve para conferir se o deploy pegou a versão nova.
 const VERSION = (() => {
-  const files = ['server.js', 'db.js', 'bib.js', 'dedup.js', 'abstracts.js', 'apikeys.js', 'pdfs.js'];
+  const files = ['server.js', 'db.js', 'bib.js', 'dedup.js', 'abstracts.js', 'apikeys.js', 'pdfs.js', 'latex.js'];
   const walk = (d) => fs.readdirSync(path.join(__dirname, d), { withFileTypes: true })
     .flatMap(e => e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]);
   const h = crypto.createHash('sha256');
-  for (const f of [...files, ...walk('public')].sort()) h.update(f + '\0').update(fs.readFileSync(path.join(__dirname, f))).update('\0');
+  for (const f of [...files, ...walk('public'), ...walk('templates')].sort()) h.update(f + '\0').update(fs.readFileSync(path.join(__dirname, f))).update('\0');
   return h.digest('hex').slice(0, 10);
 })();
-route('GET', '/api/health', { auth: false }, () => ({ ok: true, versao: VERSION }));
+const RELEASE = require('./package.json').version; // versão semântica (tag vX.Y.Z no Git)
+route('GET', '/api/health', { auth: false }, () => ({ ok: true, release: RELEASE, versao: VERSION }));
 
 route('POST', '/api/login', { auth: false }, async (c) => {
   const username = String(c.body.username || '').trim().slice(0, 64);
@@ -662,6 +676,7 @@ route('PUT', `/api/articles/${ID}/decision`, { auth: true }, (c) => {
   // Publicado = resultado fechado: ninguém altera decisões, nem o administrador. Para mudar, despublica antes.
   const stage = ax.r.stage;
   if (c.body.stage != null && Number(c.body.stage) !== stage) throw new HttpError(409, 'Essa etapa já foi encerrada: as decisões dela estão travadas.');
+  if (stage === SYNTH) throw new HttpError(409, 'Na síntese não há decisões: os artigos já foram escolhidos.');
   if (ax.r.published) throw new HttpError(409, 'Resultados publicados: as decisões estão travadas. Para alterar, o administrador precisa desfazer a publicação.');
   if (a.dup_of) throw bad('Este artigo foi marcado como duplicado.');
   if (!inStage(ax.r.id, stage, a.id)) throw new HttpError(409, 'Este artigo não está na etapa atual.');
@@ -902,7 +917,7 @@ function ensureBib(rid, aid) {
 }
 
 /* ----- anotações no PDF: trecho marcado, nota e critério; mesma visibilidade dos comentários ----- */
-const noteView = (n) => ({ id: n.id, user_id: n.user_id, user: n.user, page: n.page, quote: n.quote, note: n.note, code: n.code, rects: JSON.parse(n.rects), created_at: n.created_at, edited_at: n.edited_at });
+const noteView = (n) => ({ id: n.id, stage: n.stage, user_id: n.user_id, user: n.user, page: n.page, quote: n.quote, note: n.note, code: n.code, rects: JSON.parse(n.rects), created_at: n.created_at, edited_at: n.edited_at });
 function cleanRects(v) {
   if (v == null) return [];
   if (!Array.isArray(v) || v.length > 400) throw bad('Marcação inválida.');
@@ -923,7 +938,7 @@ route('GET', `/api/articles/${ID}/annotations`, { auth: true }, (c) => {
   const { a, ax } = articleAccess(c.user, Number(c.params[0]));
   const { target } = targetFor(c.user, ax, c.query.get('as'));
   const stage = stageFor(ax, c.query.get('stage')), all = ax.seesAll || stage < ax.r.stage;
-  const rows = db.prepare(NOTE_SQL + ' WHERE n.article_id=? AND n.stage=? ORDER BY n.page, n.id').all(a.id, stage).filter(n => all || n.user_id === target.id);
+  const rows = db.prepare(NOTE_SQL + ' WHERE n.article_id=? AND ' + (stage === SYNTH ? 'n.stage<=?' : 'n.stage=?') + ' ORDER BY n.page, n.id').all(a.id, stage).filter(n => all || n.user_id === target.id);
   return { stage, closed: stage < ax.r.stage, citekey: citeKeys(ax.r.id).get(a.id), annotations: rows.map(noteView) };
 });
 route('POST', `/api/articles/${ID}/annotations`, { auth: true }, (c) => {
@@ -1026,6 +1041,58 @@ route('GET', `/api/reviews/${ID}/export/referencias.bib`, { auth: true }, (c) =>
   return { __raw: '% Referências dos artigos anotados: ' + ax.r.name.replace(/[\r\n]+/g, ' ') + ', etapa ' + stage + '\n\n' + body + '\n', type: 'application/x-bibtex; charset=utf-8', name: 'referencias-etapa' + stage + '-' + fileSafe(ax.r.name) + '.bib' };
 });
 
+/* ----- síntese: kit LaTeX para o Overleaf ----- */
+// Números do fluxograma PRISMA 2020 a partir das etapas.
+function prismaCounts(rid) {
+  const all = db.prepare('SELECT COUNT(*) n, SUM(dup_of IS NOT NULL) d FROM articles WHERE review_id=?').get(rid);
+  const screened = stageCount(rid, 1), sought = stageCount(rid, 2), notRet = notRetrieved(rid, 2).size, included = stageCount(rid, SYNTH);
+  return { identified: all.n, duplicates: all.d || 0, screened, excludedScreening: screened - sought, sought, notRetrieved: notRet,
+    assessed: sought - notRet, excludedFullText: Math.max(0, sought - notRet - included), included };
+}
+function synthData(ax) {
+  const rid = ax.r.id, ids = stageMembers(rid, SYNTH), keys = citeKeys(rid);
+  const crit = new Map(criteriaOf(rid).map(x => [x.id, x.short]));
+  const names = Object.fromEntries(db.prepare('SELECT id,name FROM users').all().map(u => [u.id, u.name]));
+  const arts = db.prepare('SELECT id,art_code,title,authors,year,journal,doi,url,bibtex FROM articles WHERE review_id=? AND dup_of IS NULL ORDER BY id').all(rid).filter(a => ids.has(a.id));
+  const com = new Map(), notes = new Map();
+  for (const c of db.prepare('SELECT c.article_id,c.user_id,c.text,c.stage FROM comments c JOIN articles a ON a.id=c.article_id WHERE a.review_id=? ORDER BY c.stage, c.id').all(rid)) {
+    if (!com.has(c.article_id)) com.set(c.article_id, []);
+    com.get(c.article_id).push({ user: names[c.user_id], stage: c.stage, text: c.text });
+  }
+  for (const n of db.prepare(NOTE_SQL + ' JOIN articles a ON a.id=n.article_id WHERE a.review_id=? ORDER BY n.page, n.id').all(rid)) {
+    if (!notes.has(n.article_id)) notes.set(n.article_id, []);
+    notes.get(n.article_id).push({ user: n.user, page: n.page, quote: n.quote, note: n.note, code: n.code, codeName: crit.get(n.code) || '' });
+  }
+  const shortAuthors = (s) => { const l = splitAuthors(s); return l.length ? l[0].split(',')[0] + (l.length > 1 ? ' et al.' : '') : ''; };
+  return {
+    review: ax.r.name, date: now().slice(0, 10), prisma: prismaCounts(rid),
+    authors: membersOf(rid).filter(m => m.active && m.role !== 'viewer').map(m => m.name),
+    articles: arts.map(a => ({ id: a.id, key: keys.get(a.id), art: a.art_code, title: a.title, authorsShort: shortAuthors(a.authors), journal: a.journal, year: a.year,
+      bib: articleBib(a, keys.get(a.id)), hasBib: !!a.bibtex, comments: com.get(a.id) || [], notes: notes.get(a.id) || [] })),
+  };
+}
+route('GET', '/api/latex/templates', { auth: true }, () => ({ templates: latex.templateList() }));
+route('GET', `/api/reviews/${ID}/synthesis`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0]));
+  if (ax.r.stage !== SYNTH) throw new HttpError(409, 'A revisão ainda não chegou à síntese.');
+  const d = synthData(ax);
+  for (const a of d.articles) if (!a.hasBib) ensureBib(ax.r.id, a.id);
+  return { prisma: d.prisma, authors: d.authors, articles: d.articles.length, withBib: d.articles.filter(a => a.hasBib).length,
+    comments: d.articles.reduce((n, a) => n + a.comments.length, 0), notes: d.articles.reduce((n, a) => n + a.notes.length, 0), templates: latex.templateList() };
+});
+// Qualquer membro baixa o kit (ou o envia ao Overleaf pelo navegador, com ?para=overleaf).
+route('GET', `/api/reviews/${ID}/export/latex.zip`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0]));
+  if (ax.r.stage !== SYNTH) throw new HttpError(409, 'O kit LaTeX fica disponível na síntese.');
+  const d = synthData(ax);
+  const kit = latex.buildKit(String(c.query.get('modelo') || ''), d);
+  if (!kit) throw bad('Modelo desconhecido.');
+  for (const a of d.articles) if (!a.hasBib) ensureBib(ax.r.id, a.id);
+  const dest = c.query.get('para') === 'overleaf' ? 'overleaf' : 'download';
+  addLog({ actor: c.user.id, review: ax.r.id, action: 'latex_exportado', detail: { modelo: kit.template.id, destino: dest, artigos: d.articles.length } });
+  return { __raw: kit.zip, type: 'application/zip', name: 'overleaf-' + kit.template.id + '-' + fileSafe(ax.r.name) + '.zip' };
+});
+
 /* ----- etapas ----- */
 // Escolha um a um: põe (pick=true) ou tira (pick=false) um artigo da etapa seguinte; null volta à regra automática.
 route('PUT', `/api/reviews/${ID}/stages/${ID}/picks/${ID}`, { auth: true }, (c) => {
@@ -1051,7 +1118,7 @@ route('PUT', `/api/reviews/${ID}/stages/${ID}/picks/${ID}`, { auth: true }, (c) 
 function unavailableTarget(c) {
   const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
   const rid = ax.r.id, stage = Number(c.params[1]), aid = Number(c.params[2]);
-  if (stage !== ax.r.stage || stage < 2) throw new HttpError(409, 'Só dá para marcar texto não obtido na etapa atual de texto completo.');
+  if (stage !== ax.r.stage || stage < 2 || stage >= SYNTH) throw new HttpError(409, 'Só dá para marcar texto não obtido na etapa atual de texto completo.');
   const a = db.prepare('SELECT id FROM articles WHERE id=? AND review_id=? AND dup_of IS NULL').get(aid, rid);
   if (!a || !inStage(rid, stage, aid)) throw new HttpError(404, 'Artigo não encontrado nesta etapa.');
   return { ax, rid, stage, aid };
@@ -1089,6 +1156,7 @@ route('POST', `/api/reviews/${ID}/stages`, { auth: true }, (c) => {
   return tx(() => {
     db.prepare('UPDATE reviews SET stage=?, published=0 WHERE id=?').run(next, r.id);
     addLog({ actor: c.user.id, review: r.id, action: 'etapa_iniciada', detail: { etapa: next, artigos: n } });
+    if (next === SYNTH) for (const id of stageMembers(r.id, next)) ensureBib(r.id, id);
     return { stage: next, articles: n };
   });
 });

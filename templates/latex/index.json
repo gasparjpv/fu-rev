@@ -1,0 +1,14 @@
+[
+  { "id": "generico", "name": "Artigo genérico", "desc": "Classe article, citações autor-ano. Serve para qualquer revista que aceite LaTeX livre ou para começar e migrar depois.", "cls": "article", "engine": "lualatex",
+    "authors": { "join": " \\and ", "wrap": "\\author{%s}" } },
+  { "id": "vancouver", "name": "Revista médica (Vancouver)", "desc": "Classe article com referências numeradas no estilo Vancouver, o mais usado em revistas da área da saúde.", "cls": "article", "engine": "lualatex",
+    "authors": { "join": " \\and ", "wrap": "\\author{%s}" } },
+  { "id": "elsevier", "name": "Elsevier", "desc": "Modelo oficial elsarticle (revistas Elsevier, Cell Press e The Lancet em LaTeX), referências numeradas.", "cls": "elsarticle", "engine": "lualatex",
+    "authors": { "each": "\\author{%s}" } },
+  { "id": "ieee", "name": "IEEE", "desc": "Modelo oficial IEEEtran para revistas IEEE (Transactions, Access, Journal of Biomedical and Health Informatics).", "cls": "IEEEtran", "engine": "lualatex",
+    "authors": { "join": ", ", "wrap": "\\author{%s}" } },
+  { "id": "springer", "name": "Springer (LNCS)", "desc": "Classe llncs da Springer, usada nos Lecture Notes e em muitos anais de congresso.", "cls": "llncs", "engine": "lualatex",
+    "authors": { "join": " \\and ", "wrap": "\\author{%s}" } },
+  { "id": "acm", "name": "ACM", "desc": "Modelo oficial acmart, no formato de manuscrito para submissão às revistas e conferências da ACM.", "cls": "acmart", "engine": "lualatex",
+    "authors": { "each": "\\author{%s}\n\\affiliation{\\institution{Instituição}\\country{País}}" } }
+]

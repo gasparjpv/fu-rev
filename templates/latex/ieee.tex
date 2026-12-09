@@ -1,0 +1,44 @@
+% Modelo IEEE (IEEEtran, revista), gerado pela Triagem. Compile com LuaLaTeX.
+% gerado/ e referencias.bib são substituídos a cada exportação: escreva só neste arquivo.
+\documentclass[journal]{IEEEtran}
+\usepackage{cite}
+\usepackage{fontspec}
+\setmainfont{TeX Gyre Termes}% Times, como no IEEE (o IEEEtran pede Times; no LuaLaTeX ela vem do fontspec)
+\setmonofont{TeX Gyre Cursor}
+\usepackage[hidelinks]{hyperref}
+\input{gerado/preambulo}
+
+\begin{document}
+\title{%%TITULO%%}
+%%AUTORES%%
+\maketitle
+
+\begin{abstract}
+% Resumo.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Systematic review, PRISMA.
+\end{IEEEkeywords}
+
+\section{Introduction}
+% Contexto, lacuna e objetivo da revisão.
+
+\section{Methods}
+% Protocolo e registro, critérios de elegibilidade, fontes e estratégia de busca, seleção (PRISMA 2020),
+% extração de dados e avaliação do risco de viés. Os números do fluxograma estão em \prismaIdentificados, \prismaIncluidos etc.
+
+\section{Results}
+% Seleção dos estudos (\prismaIncluidos{} incluídos), características e síntese dos resultados.
+
+\section{Discussion}
+% Principais achados, limitações e implicações.
+
+\section{Conclusion}
+
+% Material da triagem (bloco azul-claro). Apague esta linha quando o texto estiver nas seções acima.
+\input{gerado/rascunho}
+
+\bibliographystyle{IEEEtran}
+\bibliography{referencias}
+\end{document}

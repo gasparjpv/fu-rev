@@ -1,0 +1,44 @@
+% Modelo Elsevier (elsarticle), gerado pela Triagem. Compile com LuaLaTeX.
+% Para a versão final, troque "preprint,12pt" pelas opções indicadas no guia da revista.
+% gerado/ e referencias.bib são substituídos a cada exportação: escreva só neste arquivo.
+\documentclass[preprint,12pt]{elsarticle}
+\usepackage[hidelinks]{hyperref}
+\input{gerado/preambulo}
+\journal{Nome da revista}
+
+\begin{document}
+\begin{frontmatter}
+\title{%%TITULO%%}
+%%AUTORES%%
+\affiliation{organization={Instituição},country={País}}
+
+\begin{abstract}
+% Resumo estruturado.
+\end{abstract}
+
+\begin{keyword}
+systematic review \sep PRISMA
+\end{keyword}
+\end{frontmatter}
+
+\section{Introduction}
+% Contexto, lacuna e objetivo da revisão.
+
+\section{Methods}
+% Protocolo e registro, critérios de elegibilidade, fontes e estratégia de busca, seleção (PRISMA 2020),
+% extração de dados e avaliação do risco de viés. Os números do fluxograma estão em \prismaIdentificados, \prismaIncluidos etc.
+
+\section{Results}
+% Seleção dos estudos (\prismaIncluidos{} incluídos), características e síntese dos resultados.
+
+\section{Discussion}
+% Principais achados, limitações e implicações.
+
+\section{Conclusion}
+
+% Material da triagem (bloco azul-claro). Apague esta linha quando o texto estiver nas seções acima.
+\input{gerado/rascunho}
+
+\bibliographystyle{elsarticle-num}
+\bibliography{referencias}
+\end{document}

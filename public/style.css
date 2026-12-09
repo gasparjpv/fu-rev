@@ -670,3 +670,20 @@ main.wrap.wide{max-width:1680px}
   .pdfpane{height:72vh}
   .pdfside{position:static;max-height:none;overflow:visible;padding:0}
 }
+
+/* ---------- síntese (etapa 3) ---------- */
+.hidden{display:none}
+.synthwrap{max-width:980px}
+.synthhead .f{display:flex;flex-direction:column;gap:8px;margin:14px 0}
+.synthhead .lbl{font-size:13px;font-weight:600;color:var(--ink2)}
+.tpls{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.tpl{display:flex;gap:10px;font-weight:400;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg);cursor:pointer}
+.tpl:hover{border-color:var(--line-2)}
+.tpl:has(input:checked){border-color:var(--brand);box-shadow:0 0 0 1px var(--brand) inset}
+.tpl input{margin-top:3px;accent-color:var(--brand)}
+.tpl span{display:flex;flex-direction:column;gap:3px}
+.tpl small{font-size:13px;color:var(--ink2);line-height:1.4}
+.tpl code{font-size:12px;color:var(--ink2)}
+.card.synth .grp{font-size:13px;font-weight:600;color:var(--ink2);margin-top:14px}
+.hist .cm.old{border-top-style:dashed}
+.cm .stg{font-size:12px;color:var(--ink2)}

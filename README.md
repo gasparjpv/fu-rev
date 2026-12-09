@@ -71,6 +71,11 @@ Quando um artigo não tem resumo, o administrador pode buscá-lo pelo DOI no pr�
 - Situação final: consenso entre os revisores comuns; havendo divergência, vale a decisão de quem é de desempate.
 - O servidor aplica as regras de visibilidade: o que não pode ser visto nem sai pela API. Quem não participa de uma revisão recebe "não encontrada".
 
+Etapas: **1. Título e resumo** → **2. Texto completo** (PDFs, leitor com anotações, "texto completo não obtido") → **3. Síntese**.
+Só o administrador publica uma etapa e envia os artigos para a seguinte. Na síntese não há decisões: todos veem
+os comentários e anotações de todos, e o painel gera o pacote LaTeX (`main.tex` do modelo escolhido, `referencias.bib`
+e uma seção "Rascunho da triagem" em azul-claro com PRISMA, comentários e trechos citados) para abrir no Overleaf ou baixar em .zip.
+
 ## Dados e backup
 
 Tudo fica no volume `triagem-data` (arquivo `triagem.db`, SQLite).
@@ -92,10 +97,24 @@ Chaves de API cifradas com AES-256-GCM (chave-mestra em `SECRET_KEY` ou `data/se
 ## Testes
 
 ```bash
-node --test tests/*.mjs           # API (papéis, importação, duplicados, critérios, CSV, chaves de API, limites) e busca de resumos (fila de 1 chamada/s)
+node --test tests/*.mjs           # API (papéis, importação, duplicados, critérios, CSV, chaves de API, limites, PDFs, síntese), busca de resumos e exportação LaTeX
 ```
+
+## Versões, branches e deploys
+
+A partir da **v1.0.0** a `main` é estável: cada commit nela corresponde a uma versão publicada.
+
+- **Não fazer commit direto na `main`.** Todo trabalho novo nasce numa branch a partir da `main`
+  (`feat/…`, `fix/…`, `docs/…`) e entra por Pull Request, depois dos testes (`node --test tests/*.mjs`).
+- Ao juntar um PR que vai para produção: suba a versão em `package.json` (SemVer: `MAJOR.MINOR.PATCH`;
+  correção = PATCH, função nova = MINOR, mudança que quebra dados ou fluxo = MAJOR), registre-a no
+  [CHANGELOG.md](CHANGELOG.md) e crie a tag `vX.Y.Z` no commit da `main` (`git tag -a vX.Y.Z -m "…" && git push origin vX.Y.Z`).
+- Deploy: Portainer → *Pull and redeploy*. Depois confira em `/api/health`:
+  `release` é a versão do `package.json` e `versao` é o resumo do código que está rodando.
+  Anote data, versão e `versao` na tabela de deploys do [CHANGELOG.md](CHANGELOG.md).
 
 ## Estrutura
 
-`server.js` API e arquivos estáticos · `db.js` banco, migrações, senhas e carga inicial · `bib.js` leitura de BibTeX · `dedup.js` detecção de duplicados · `public/` interface ·
-`seed/` dados do Rayyan e critérios · `tests/` testes.
+`server.js` API e arquivos estáticos · `db.js` banco, migrações, senhas e carga inicial · `bib.js` leitura de BibTeX · `dedup.js` detecção de duplicados ·
+`abstracts.js` busca de resumos · `apikeys.js` chaves de API · `pdfs.js` PDFs do texto completo · `latex.js` pacote LaTeX/Overleaf da síntese ·
+`templates/latex/` modelos de revista · `public/` interface · `seed/` dados do Rayyan e critérios · `tests/` testes.

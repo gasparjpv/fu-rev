@@ -35,7 +35,7 @@ const ACTION = {
   usuario_alterado: 'Conta alterada', senha_redefinida: 'Senha redefinida',
   etapa_iniciada: 'Etapa iniciada', etapa_desfeita: 'Início de etapa desfeito', etapa_escolha: 'Escolha para a próxima etapa',
   pdf_anexado: 'PDF anexado', pdf_removido: 'PDF removido', pdfs_buscados: 'PDFs buscados em acesso aberto',
-  texto_nao_obtido: 'Texto completo não obtido', texto_nao_obtido_desfeito: 'Texto não obtido desfeito (voltou à triagem)',
+  latex_exportado: 'Kit LaTeX exportado', texto_nao_obtido: 'Texto completo não obtido', texto_nao_obtido_desfeito: 'Texto não obtido desfeito (voltou à triagem)',
   anotacao_criada: 'Anotação no PDF', anotacao_editada: 'Anotação editada', anotacao_removida: 'Anotação removida',
 };
 // Eventos de acesso (aba Acessos do log e página Contas).
@@ -47,7 +47,10 @@ const FILTERS = () => ({ q: '', mine: 'all', code: '', queue: false, status: '',
 // Artigos que contam na triagem: os de texto completo não obtido saíram dela.
 const screened = () => S.articles.filter(a => !a.unavailable);
 // Etapas da revisão: a 1 é a triagem de título e resumo; a 2, a leitura do texto completo.
-const STAGE_NAME = { 1: 'Título e resumo', 2: 'Texto completo' };
+const STAGE_NAME = { 1: 'Título e resumo', 2: 'Texto completo', 3: 'Síntese' };
+// Etapa 3: síntese (sem triagem). Reúne o material dos artigos escolhidos e gera o kit LaTeX para o Overleaf.
+const SYNTH = 3;
+const synth = () => S.stage === SYNTH;
 const stageLabel = (n) => t('Etapa {n}', { n }) + ' · ' + t(STAGE_NAME[n] || '');
 
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* */ } } };
@@ -355,8 +358,8 @@ function tabs() {
     return t;
   }
   const b = '#/r/' + S.rid + '/';
-  const t = [[b + 'triagem', 'Triagem', 'triagem']];
-  if (seesAll()) t.push([b + 'resumo', 'Resumo', 'resumo']);
+  const t = [[b + 'triagem', synth() ? 'Síntese' : 'Triagem', 'triagem']];
+  if (seesAll() && !synth()) t.push([b + 'resumo', 'Resumo', 'resumo']);
   if (me().canAdmin && !viewing()) t.push([b + 'log', 'Log', 'log'], [b + 'artigos', 'Artigos', 'artigos'], [b + 'config', 'Configuração', 'config']);
   return t;
 }
@@ -375,7 +378,7 @@ function viewAsPicker() {
 
 function render() {
   if (S.rb) {
-    if (S.view === 'resumo' && !seesAll()) S.view = 'triagem';
+    if (S.view === 'resumo' && (!seesAll() || synth())) S.view = 'triagem';
     if (['log', 'artigos', 'config'].includes(S.view) && (!me().canAdmin || viewing())) S.view = 'triagem';
   }
   if (S.view === 'usuarios' && !S.user.master) S.view = 'home';
@@ -413,6 +416,7 @@ function banner() {
       el('button', { class: 'btn sm', type: 'button', onclick: () => setViewAs(null) }, 'Voltar à minha visão')));
   }
   if (closed()) msg = [el('b', null, t('{etapa} encerrada:', { etapa: stageLabel(S.stage) })), ' as decisões e os comentários desta etapa estão travados e visíveis para todos.'];
+  else if (synth()) msg = [el('b', null, 'Síntese:'), ' os artigos escolhidos, com os comentários e as anotações de todos. Daqui sai o material para escrever o artigo no Overleaf.'];
   else if (acting()) { msg = [el('b', null, t('Atuando em nome de {nome}.', { nome: userName(S.targetId) })), ' As alterações ficam no log com o seu nome e o dele.']; cls += ' act'; }
   else if (me().role === 'viewer') { msg = [el('b', null, 'Modo de visualização:'), ' você acompanha as decisões e os comentários de todos os revisores, sem alterar nada.']; cls += ' view'; }
   else if (me().canAdmin && !me().canScreen) msg = [el('b', null, 'Você administra esta revisão sem fazer triagem.'), ' Vê tudo; para decidir em nome de alguém, use "Atuar em nome de".'];
@@ -464,7 +468,8 @@ function updNextNote() {
       : el('span', { class: 'meta' }, ' ' + t('Para iniciar, publique os resultados desta etapa em Configuração.'))));
 }
 async function startStage(nx) {
-  if (!(await confirmDlg(t('Iniciar {etapa}', { etapa: stageLabel(nx.num) }),
+  if (!(await confirmDlg(t('Iniciar {etapa}', { etapa: stageLabel(nx.num) }), nx.num === SYNTH
+    ? t('{n} artigos passam para a {etapa}. A etapa atual fica encerrada, com as decisões travadas. Na síntese não há decisões: todos veem os comentários e as anotações de todos, e o material segue para o Overleaf com o modelo de revista escolhido. Confirmar?', { n: nx.articles, etapa: stageLabel(nx.num) }) :
     t('{n} artigos passam para a {etapa}. A etapa atual fica encerrada: as decisões dela ficam travadas e visíveis para todos, e artigos novos não podem mais ser importados. A nova etapa começa sem publicação: cada revisor vê só as próprias decisões. Confirmar?', { n: nx.articles, etapa: stageLabel(nx.num) }), 'Iniciar'))) return;
   try { await api(R('/stages'), { method: 'POST', body: {} }); S.stage = nx.num; await reloadReview(); toast(t('{etapa} iniciada.', { etapa: stageLabel(nx.num) })); go('#/r/' + S.rid + '/triagem'); }
   catch (e) { toast(e.message, true); }
@@ -528,7 +533,7 @@ function viewHome(main) {
   }
   main.append(el('div', { class: 'rgrid' }, list.map(r => {
     const role = r.role ? (r.role === 'reviewer' && r.tiebreaker ? 'Revisor de desempate' : ROLE[r.role]) : 'Admin master';
-    const pct = r.screens && r.articles ? r.done / r.articles * 100 : null;
+    const pct = r.screens && r.articles && r.done != null ? r.done / r.articles * 100 : null;
     const canDelete = r.role === 'admin' || S.user.master;
     return el('div', { class: 'rcard' },
       el('div', { class: 'rtop' }, el('span', { class: 'badge ' + (r.role || 'master') }, role), r.stage > 1 ? el('span', { class: 'badge stage' }, stageLabel(r.stage)) : null, r.published ? el('span', { class: 'badge pub' }, 'Publicada') : null,
@@ -708,7 +713,55 @@ function legend() {
       el('tbody', null, S.rb.criteria.map(c => el('tr', null, el('td', { class: 'nw' }, el('b', null, c.id)), el('td', null, c.short), el('td', null, c.full)))))));
 }
 
+/* ---------- síntese (etapa 3): material dos escolhidos e envio ao Overleaf ---------- */
+function viewSynth(main) {
+  const head = el('section', { class: 'panel synthhead', 'aria-label': 'Texto final no Overleaf' }, el('p', { class: 'meta' }, 'Carregando…'));
+  const list = el('div', { id: 'list' });
+  main.append(el('div', { class: 'synthwrap' }, head,
+    el('div', { class: 'count' }, plural(S.articles.length, 'artigo escolhido', 'artigos escolhidos')), list));
+  S.articles.forEach(a => list.append(buildCard(a)));
+  api(R('/synthesis')).then(d => drawSynthHead(head, d)).catch(e => put(head, el('p', { class: 'meta' }, e.message)));
+}
+function drawSynthHead(head, d) {
+  const tpls = d.templates;
+  let cur = tpls.some(x => x.id === store.get('triagem.modelo')) ? store.get('triagem.modelo') : tpls[0].id;
+  const zipUrl = () => R('/export/latex.zip?') + new URLSearchParams({ modelo: cur });
+  const dl = el('a', { class: 'btn', href: zipUrl(), download: '' }, 'Baixar .zip');
+  const opts = el('div', { class: 'tpls', role: 'radiogroup', 'aria-label': 'Modelo' }, tpls.map(tp => {
+    const r = el('input', { type: 'radio', name: 'tpl', value: tp.id }); r.checked = tp.id === cur;
+    r.addEventListener('change', () => { cur = tp.id; store.set('triagem.modelo', cur); dl.href = zipUrl(); });
+    return el('label', { class: 'tpl' }, r, el('span', null, el('b', null, tp.name), el('small', null, tp.desc), el('code', null, tp.cls)));
+  }));
+  const send = el('button', { class: 'btn pri', type: 'button', onclick: () => sendOverleaf(tpls.find(x => x.id === cur), send) }, 'Abrir no Overleaf');
+  put(head, el('h2', { class: 'sec' }, 'Texto final no Overleaf'),
+    el('p', null, t('{n} artigos escolhidos, com {c} comentários e {a} trechos anotados nos PDFs.', { n: d.articles, c: d.comments, a: d.notes })),
+    el('p', { class: 'meta' }, 'O pacote leva o modelo da revista, o referencias.bib com todos os artigos escolhidos e uma seção de rascunho em azul-claro com os comentários e os trechos anotados, já com as citações. Leve cada parte para a seção certa do artigo e apague o rascunho no fim.'),
+    d.withBib < d.articles ? el('p', { class: 'meta' }, t('{a} de {b} artigos já têm a referência completa do Crossref; os demais saem com os dados da revisão enquanto a busca continua em segundo plano.', { a: d.withBib, b: d.articles })) : null,
+    el('div', { class: 'f' }, el('div', { class: 'lbl' }, 'Modelo'), opts),
+    el('div', { class: 'row' }, viewing() ? null : send, viewing() ? null : dl),
+    el('p', { class: 'meta' }, 'Cada envio cria um projeto novo no Overleaf, na conta de quem clicar (é preciso estar com a sessão aberta lá). No plano gratuito do Overleaf, o projeto aceita um colaborador além do dono.'));
+}
+// Gera o .zip e o entrega ao Overleaf pela API "Open in Overleaf" (formulário com o .zip em data: URI).
+// A janela abre já no clique, para o navegador não barrar como pop-up; o formulário é enviado para ela depois.
+async function sendOverleaf(tp, btn) {
+  const win = window.open('about:blank', 'overleaf');
+  btn.disabled = true;
+  try {
+    const r = await fetch(R('/export/latex.zip?') + new URLSearchParams({ modelo: tp.id, para: 'overleaf' }), { credentials: 'same-origin', headers: { 'X-Requested-With': 'review-funnel' } });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || t('Não foi possível gerar o pacote.'));
+    const blob = new Blob([await r.arrayBuffer()], { type: 'application/zip' });
+    const uri = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = rej; fr.readAsDataURL(blob); });
+    const f = el('form', { method: 'POST', action: 'https://www.overleaf.com/docs', target: win && !win.closed ? 'overleaf' : '_blank', class: 'hidden' },
+      el('input', { type: 'hidden', name: 'snip_uri', value: uri }), el('input', { type: 'hidden', name: 'engine', value: tp.engine }),
+      el('input', { type: 'hidden', name: 'main_document', value: 'main.tex' }));
+    document.body.append(f); f.submit(); f.remove();
+    toast('Pacote enviado ao Overleaf: confira a nova aba.');
+  } catch (e) { if (win && !win.closed) win.close(); toast(e.message, true); }
+  finally { btn.disabled = false; }
+}
+
 function viewTriage(main) {
+  if (synth()) return viewSynth(main);
   if (!S.articles.length) {
     main.append(el('div', { class: 'empty' }, el('h3', null, 'Esta revisão ainda não tem artigos'),
       me().canAdmin ? [el('p', null, 'Importe um ou mais arquivos BibTeX exportados das bases de busca.'), el('a', { class: 'btn pri', href: '#/r/' + S.rid + '/artigos' }, 'Importar artigos')]
@@ -920,6 +973,14 @@ function fillCard(card, a) {
   const tail = [nextRow(a), ...a.comments.map(c => commentEl(a, c))];
   const inPdf = S.view === 'leitor', absEl = inPdf ? (a.unavailable ? unavEl(a) : null) : [abstractEl(a), a.unavailable ? unavEl(a) : pdfRow(a)];
   if (me().canComment && !viewing() && !closed() && (editable() || !acting())) tail.push(commentBox(a));
+  if (synth()) {
+    card.className = 'card synth';
+    const hist = a.history || [];
+    put(card, head, meta, absEl, hist.length ? el('div', { class: 'hist' }, el('div', { class: 'grp' }, 'Comentários das etapas anteriores'),
+      hist.map(c => el('div', { class: 'cm old' }, el('div', { class: 'who' }, el('b', null, c.user), el('span', { class: 'stg' }, stageLabel(c.stage)), el('time', null, fmt(c.created_at))), el('div', { class: 'txt' }, c.text)))) : null,
+      a.comments.length || tail.length > 1 ? el('div', { class: 'grp' }, 'Comentários da síntese') : null, tail);
+    return;
+  }
   if (!editable()) {
     card.className = 'card ' + (STATUS_DEC[a.status] || '') + (S.mode === 'leitura' ? ' reading' : '');
     const ob = othersBox(a, null);
@@ -1060,6 +1121,7 @@ function describe(r) {
     case 'etapa_desfeita': return stageLabel(d.etapa);
     case 'pdf_anexado': return d.arquivo + ' (' + fmtSize(d.tamanho) + ', ' + t(PDF_SOURCE[d.origem] || d.origem) + ')' + (d.substituiu ? t('; substituiu {f}', { f: d.substituiu }) : '');
     case 'pdf_removido': return d.arquivo;
+    case 'latex_exportado': return t('modelo {m}', { m: d.modelo }) + (d.destino === 'overleaf' ? ' → Overleaf' : ' (.zip)') + ' · ' + plural(d.artigos, 'artigo', 'artigos');
     case 'texto_nao_obtido': case 'texto_nao_obtido_desfeito': return stageLabel(d.etapa) + ': ' + d.motivo;
     case 'pdfs_buscados': return t('{a} de {b} encontrados', { a: d.encontrados, b: d.procurados }) + (d.fontes && Object.keys(d.fontes).length ? ' (' + Object.entries(d.fontes).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '') + (d.interrompida ? t('; interrompida') : '');
     case 'anotacao_criada': case 'anotacao_removida': return t('p. {n}', { n: d.pagina }) + (d.criterio ? ' · ' + d.criterio : '') + (d.trecho ? ' · “' + d.trecho.slice(0, 160) + (d.trecho.length > 160 ? '…' : '') + '”' : '') + (d.nota ? ' · ' + d.nota : '');
@@ -1377,6 +1439,7 @@ async function viewConfig(main) {
       } }, on ? 'Desfazer publicação' : 'Publicar para todos'));
   };
   drawPub();
+  if (curStage() === SYNTH) pub.replaceChildren(el('h2', { class: 'sec' }, 'Publicação dos resultados'), el('p', { class: 'meta' }, 'Na síntese não há decisões a publicar: todos já veem os comentários e as anotações de todos.'));
 
   const people = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Pessoas'), el('p', { class: 'meta' }, 'Carregando…'));
   const ce = criteriaEditor(S.rb.criteria);
@@ -1757,7 +1820,7 @@ function viewPdf(main) {
   main.classList.add('wide');
   window.scrollTo(0, 0);
   const a = S.articles.find(x => x.id === S.pdfAid);
-  const back = el('a', { class: 'btn sm quiet', href: '#/r/' + S.rid + '/triagem' }, 'Voltar à triagem');
+  const back = el('a', { class: 'btn sm quiet', href: '#/r/' + S.rid + '/triagem' }, synth() ? 'Voltar à síntese' : 'Voltar à triagem');
   if (!a) {
     main.append(el('div', { class: 'empty' }, el('h3', null, 'Artigo não encontrado nesta etapa'),
       el('p', null, 'Ele pode ter ficado fora desta etapa ou ter sido marcado como duplicado.'), back));
@@ -1963,13 +2026,13 @@ function renderNotes() {
 }
 function noteEl(n) {
   const crit = n.code ? S.rb.criteria.find(c => c.id === n.code) : null;
-  const own = !viewing() && !closed() && me().role !== 'viewer' && (n.user_id === S.user.id || me().canAdmin);
+  const own = !viewing() && !closed() && me().role !== 'viewer' && (n.user_id === S.user.id || me().canAdmin) && (n.stage == null || n.stage === curStage());
   const jump = () => jumpTo(n);
   return el('div', { class: 'nt ' + (n.code ? n.code[0] : 'N') },
     el('div', { class: 'nh' },
       el('button', { class: 'pgn', type: 'button', title: t('Ir para a página {n}', { n: n.page }), onclick: jump }, t('p. {n}', { n: n.page })),
       crit ? el('span', { class: 'ncrit ' + crit.kind, title: crit.full || crit.short }, crit.id + ' ' + crit.short) : el('span', { class: 'ncrit' }, 'Comentário'),
-      el('span', { class: 'who' }, el('b', null, n.user), ' ', el('time', null, fmt(n.created_at)), n.edited_at ? ' · ' + t('editado') : '')),
+      el('span', { class: 'who' }, el('b', null, n.user), ' ', el('time', null, fmt(n.created_at)), n.edited_at ? ' · ' + t('editado') : '', n.stage && n.stage !== S.stage ? ' · ' + stageLabel(n.stage) : '')),
     n.quote ? el('blockquote', { onclick: jump }, n.quote) : null,
     n.note ? el('div', { class: 'txt' }, n.note) : null,
     RD.key ? el('div', { class: 'cite' }, el('code', null, citeOf(n)), el('button', { type: 'button', title: 'Copia o trecho com a citação no formato Pandoc', onclick: () => copyCite(n) }, 'Copiar citação')) : null,

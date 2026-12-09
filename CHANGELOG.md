@@ -1,0 +1,22 @@
+# Changelog
+
+Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
+Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
+
+## [1.0.0] — 2026-12-09
+
+Primeira versão estável.
+
+- Revisões múltiplas com papéis (admin, revisor, desempate, visualizador), contas, senhas e log de acessos e alterações.
+- Importação de BibTeX com detecção de duplicados; busca de resumos pelo DOI com fila e chaves de API cifradas.
+- Etapa 1, título e resumo: decisões, códigos de critério, comentários, fila de desempate e publicação.
+- Etapa 2, texto completo: PDFs de acesso aberto ou enviados, leitor com anotações por motivo e "texto completo não obtido".
+- Etapa 3, síntese: comentários e anotações de todas as etapas visíveis a todos e pacote LaTeX com seis modelos
+  (genérico, Vancouver, Elsevier, IEEE, Springer LNCS e ACM), `referencias.bib`, números PRISMA e rascunho em azul-claro;
+  abre no Overleaf ou baixa em .zip.
+
+## Deploys
+
+| Data | Release | `versao` (/api/health) | Observações |
+|---|---|---|---|
+| 2026-12-09 | 1.0.0 | eb6e3e20ea | primeira versão estável |

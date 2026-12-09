@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 const PORT = 3900 + Math.floor(Math.random() * 90);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -13,6 +14,19 @@ let proc; const pw = {};
 const R1 = '/api/reviews/1';
 
 async function until(fn, ms = 8000) { const t = Date.now(); for (;;) { try { return await fn(); } catch (e) { if (Date.now() - t > ms) throw e; await new Promise(r => setTimeout(r, 100)); } } }
+// Lê um .zip (deflate) em {nome: texto}, pelo diretório central.
+function unzip(buf) {
+  const out = {}; const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  let p = buf.readUInt32LE(eocd + 16);
+  for (let i = 0; i < buf.readUInt16LE(eocd + 10); i++) {
+    const nl = buf.readUInt16LE(p + 28), el = buf.readUInt16LE(p + 30), cl = buf.readUInt16LE(p + 32), size = buf.readUInt32LE(p + 20), off = buf.readUInt32LE(p + 42);
+    const name = buf.subarray(p + 46, p + 46 + nl).toString('utf8');
+    const lo = off + 30 + buf.readUInt16LE(off + 26) + buf.readUInt16LE(off + 28);
+    out[name] = zlib.inflateRawSync(buf.subarray(lo, lo + size)).toString('utf8');
+    p += 46 + nl + el + cl;
+  }
+  return out;
+}
 class Client {
   constructor() { this.cookie = ''; }
   async req(method, url, body, extra = {}) {
@@ -432,7 +446,7 @@ test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async
   rv = (await j.req('GET', R)).json;
   assert.equal(rv.review.stage, 2); assert.equal(rv.review.published, false, 'a etapa nova começa sem publicação');
   assert.deepEqual(rv.stages.map(x => [x.num, x.articles, x.published]), [[1, 3, true], [2, 2, false]]);
-  assert.equal(rv.next, null, 'não há etapa 3');
+  assert.deepEqual(rv.next, { num: 3, articles: 0 }, 'a síntese vem depois, ainda vazia');
   // Etapa 2: só os escolhidos, sem decisões ainda.
   let s2 = (await d.req('GET', R + '/articles')).json;
   assert.equal(s2.stage, 2); assert.equal(s2.closed, false);
@@ -484,6 +498,45 @@ test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async
   assert.equal((await j.req('GET', R + '/articles')).json.articles.find(x => x.id === ids[1]).unavailable, null);
   assert.equal((await j.req('GET', R + '/members')).json.total, 2);
   assert.match((await j.req('GET', R + '/log')).text, /texto_nao_obtido_desfeito/);
+  // Síntese (etapa 3): sem decisões; todos veem tudo; kit LaTeX (modelo + .bib + rascunho) para o Overleaf.
+  assert.equal((await decide(a, ids[0], 'I', { stage: 2 })).status, 200);
+  assert.equal((await d.req('POST', '/api/articles/' + ids[0] + '/annotations', { page: 2, quote: 'Acurácia ≥ 90% & custo_baixo', note: 'Útil {na} discussão' })).status, 200);
+  assert.equal((await j.req('GET', R + '/export/latex.zip?modelo=generico')).status, 409, 'só na síntese');
+  assert.equal((await j.req('PATCH', R, { published: true })).status, 200);
+  assert.deepEqual((await j.req('GET', R)).json.next, { num: 3, articles: 1 });
+  assert.deepEqual((await j.req('POST', R + '/stages', {})).json, { stage: 3, articles: 1 });
+  assert.equal((await j.req('GET', R)).json.next, null, 'a síntese é a última etapa');
+  assert.equal((await decide(d, ids[0], 'I', { stage: 3 })).status, 409, 'síntese sem decisões');
+  assert.equal((await j.req('PUT', R + '/stages/3/unavailable/' + ids[0], { reason: 'sem acesso' })).status, 409);
+  const s3 = (await d.req('GET', R + '/articles')).json;
+  assert.equal(s3.stage, 3); assert.deepEqual(s3.articles.map(x => x.id), [ids[0]]);
+  assert.deepEqual(s3.articles[0].history.map(x => [x.stage, x.text]), [[2, 'texto completo lido']]);
+  assert.equal(s3.articles[0].notes, 1, 'anotações de todas as etapas');
+  assert.equal((await a.req('POST', '/api/articles/' + ids[0] + '/comments', { text: 'Entra na discussão: "efeito" de 50%', stage: 3 })).status, 200);
+  assert.equal((await d.req('GET', R + '/articles')).json.articles[0].comments.length, 1, 'na síntese todos veem os comentários de todos');
+  const an = (await a.req('GET', '/api/articles/' + ids[0] + '/annotations')).json;
+  assert.deepEqual(an.annotations.map(x => [x.stage, x.user]), [[2, 'Daniel']]);
+  assert.equal((await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.id === rid).done, null);
+  const sy = (await d.req('GET', R + '/synthesis')).json;
+  assert.deepEqual([sy.articles, sy.comments, sy.notes, sy.prisma.included, sy.prisma.sought, sy.prisma.screened], [1, 2, 1, 1, 2, 3]);
+  assert.ok(sy.templates.some(x => x.id === 'elsevier'));
+  assert.equal((await d.req('GET', R + '/export/latex.zip?modelo=nada')).status, 400);
+  const zr = await fetch(BASE + R + '/export/latex.zip?modelo=elsevier&para=overleaf', { headers: { Cookie: d.cookie, 'Accept-Encoding': 'gzip' } });
+  assert.equal(zr.status, 200); assert.equal(zr.headers.get('content-type'), 'application/zip'); assert.equal(zr.headers.get('content-encoding'), null);
+  const kit = unzip(Buffer.from(await zr.arrayBuffer()));
+  assert.deepEqual(Object.keys(kit).sort(), ['gerado/preambulo.tex', 'gerado/rascunho.tex', 'main.tex', 'referencias.bib']);
+  assert.match(kit['main.tex'], /\\documentclass\[preprint,12pt\]\{elsarticle\}/);
+  assert.match(kit['main.tex'], /\\title\{Etapas\}/); assert.match(kit['main.tex'], /\\author\{Daniel\}/);
+  assert.match(kit['main.tex'], /\\input\{gerado\/rascunho\}/);
+  const key = kit['referencias.bib'].match(/@article\{([^,]+),/)[1];
+  assert.equal((kit['referencias.bib'].match(/^@/gm) || []).length, 1, 'só os escolhidos');
+  const rd = kit['gerado/rascunho.tex'];
+  assert.ok(rd.includes('Acurácia $\\geq$ 90\\% \\& custo\\_baixo'), 'trecho escapado');
+  assert.ok(rd.includes('\\cite[p.~2]{' + key + '}')); assert.ok(rd.includes('Útil \\{na\\} discussão'));
+  assert.ok(rd.includes("``efeito'' de 50\\%")); assert.ok(rd.includes('texto completo lido'));
+  assert.match(kit['gerado/preambulo.tex'], /\\newcommand\{\\prismaIncluidos\}\{1\}/);
+  assert.match((await j.req('GET', R + '/log')).text, /latex_exportado/);
+  assert.equal((await j.req('DELETE', R + '/stages/3')).status, 409, 'síntese com comentários não se desfaz');
   assert.equal((await j.req('DELETE', R, { confirm: 'Etapas' })).status, 200);
 });
 

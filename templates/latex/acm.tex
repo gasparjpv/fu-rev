@@ -1,0 +1,38 @@
+% Modelo ACM (acmart, manuscrito para submissão), gerado pela Triagem. Compile com LuaLaTeX.
+% gerado/ e referencias.bib são substituídos a cada exportação: escreva só neste arquivo.
+\documentclass[manuscript,screen]{acmart}
+\input{gerado/preambulo}
+\setcopyright{none}
+\settopmatter{printacmref=false}
+
+\begin{document}
+\title{%%TITULO%%}
+%%AUTORES%%
+
+\begin{abstract}
+% Resumo.
+\end{abstract}
+\keywords{Systematic review, PRISMA}
+\maketitle
+
+\section{Introduction}
+% Contexto, lacuna e objetivo da revisão.
+
+\section{Methods}
+% Protocolo e registro, critérios de elegibilidade, fontes e estratégia de busca, seleção (PRISMA 2020),
+% extração de dados e avaliação do risco de viés. Os números do fluxograma estão em \prismaIdentificados, \prismaIncluidos etc.
+
+\section{Results}
+% Seleção dos estudos (\prismaIncluidos{} incluídos), características e síntese dos resultados.
+
+\section{Discussion}
+% Principais achados, limitações e implicações.
+
+\section{Conclusion}
+
+% Material da triagem (bloco azul-claro). Apague esta linha quando o texto estiver nas seções acima.
+\input{gerado/rascunho}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{referencias}
+\end{document}
