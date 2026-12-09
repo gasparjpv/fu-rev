@@ -3,6 +3,11 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.1.0] — 2026-12-09
+
+- Versão do app (por exemplo "v1.1.0") no rodapé das páginas e na tela de login.
+- `/api/health` mostra `release` (versão do `package.json`) ao lado de `versao` (resumo do código).
+
 ## [1.0.0] — 2026-12-09
 
 Primeira versão estável.
@@ -20,3 +25,4 @@ Primeira versão estável.
 | Data | Release | `versao` (/api/health) | Observações |
 |---|---|---|---|
 | 2026-12-09 | 1.0.0 | eb6e3e20ea | primeira versão estável |
+| (data do deploy) | 1.1.0 | 177ad3d5f8 | versão no rodapé e no login |
