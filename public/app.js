@@ -266,7 +266,7 @@ function renderLogin(msg) {
     el('div', { class: 'loginlang' }, el('div', { class: 'prefs' }, langSwitch(), themeSwitch())),
     el('h2', null, 'Entrar'),
     el('label', { for: 'lu' }, 'Usuário'), u, el('label', { for: 'lp' }, 'Senha'), pw.node,
-    el('button', { class: 'btn pri', type: 'submit' }, 'Entrar'), err);
+    el('button', { class: 'btn pri', type: 'submit' }, 'Entrar'), err, verEl());
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); err.textContent = '';
     try { await api('/api/login', { method: 'POST', body: { username: u.value, password: p.value } }); clearSessNotes(); await start(p.value); }
@@ -401,6 +401,7 @@ function render() {
   if (inRev && curStage() > 1 && ['triagem', 'resumo'].includes(S.view)) parts.push(stageBar());
   const main = el('main', { class: 'wrap', id: 'main' });
   parts.push(main);
+  if (S.view !== 'leitor') parts.push(el('footer', { class: 'wrap appfoot' }, verEl()));
   $('#app').replaceChildren(...parts);
   const views = { home: viewHome, nova: viewNew, usuarios: viewUsers, triagem: viewTriage, resumo: viewResumo, log: viewLog, artigos: viewArticles, config: viewConfig, leitor: viewPdf };
   if (S.view !== 'leitor') closePdf();
@@ -2193,6 +2194,13 @@ async function bulkPdfPreview(box, files, done) {
 }
 
 window.addEventListener('hashchange', () => { if (S.user) route().catch(e => toast(e.message, true)); });
+// Versão (release do package.json), mostrada discretamente no rodapé e no login.
+function verEl() { return el('span', { class: 'appver' }, S.release ? 'v' + S.release : ''); }
+fetch('/api/health').then(r => r.json()).then(h => {
+  S.release = h.release || '';
+  document.querySelectorAll('.appver').forEach(e => { e.textContent = S.release ? 'v' + S.release : ''; });
+}).catch(() => { /* sem versão, sem rodapé */ });
+
 (async () => {
   try { await start(); } catch { renderLogin(); }
 })();

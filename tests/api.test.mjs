@@ -57,6 +57,13 @@ before(async () => {
 });
 after(() => { proc.kill(); fs.rmSync(dir, { recursive: true, force: true }); });
 
+test('health: release do package.json e resumo do código, sem login', async () => {
+  const h = await (await fetch(BASE + '/api/health')).json();
+  assert.equal(h.release, JSON.parse(fs.readFileSync('package.json', 'utf8')).version);
+  assert.match(h.release, /^\d+\.\d+\.\d+$/);
+  assert.match(h.versao, /^[0-9a-f]{10}$/);
+});
+
 test('login: senha errada → 401; sem cabeçalho CSRF → 403', async () => {
   const c = new Client();
   assert.equal((await c.req('POST', '/api/login', { username: 'joao', password: 'errada' })).status, 401);
