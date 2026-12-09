@@ -23,7 +23,16 @@ class Client {
   }
   login(u) { return this.req('POST', '/api/login', { username: u, password: pw[u] }); }
 }
-const as = async (u) => { const c = new Client(); const r = await c.login(u); assert.equal(r.status, 200, 'login ' + u); return c; };
+// Entra como u. Conta com senha gerada: faz a troca obrigatória (como a pessoa faria) e entra de novo.
+const as = async (u) => {
+  const c = new Client(); let r = await c.login(u); assert.equal(r.status, 200, 'login ' + u);
+  if (r.json.user.mustChange) {
+    const nw = pw[u] + '-propria';
+    assert.equal((await c.req('POST', '/api/me/password', { current: pw[u], new: nw })).status, 200);
+    pw[u] = nw; r = await c.login(u); assert.equal(r.status, 200); assert.equal(r.json.user.mustChange, false);
+  }
+  return c;
+};
 
 before(async () => {
   pw.joao = 'senha-do-admin-123';
@@ -359,18 +368,28 @@ test('excluir revisão: só admin, exige o nome, apaga tudo e mantém o log', as
   assert.equal((await j.req('GET', R1)).status, 200, 'as outras revisões seguem intactas');
 });
 
-test('senha: mínimo de 8 caracteres', async () => {
+test('senha: mínimo de 8 caracteres e troca obrigatória da senha gerada', async () => {
   const j = await as('joao');
   assert.equal((await j.req('POST', '/api/admin/users', { username: 'curta7', name: 'Sete', password: '1234567' })).status, 400);
   assert.equal((await j.req('POST', '/api/admin/users', { username: 'curta8', name: 'Oito', password: '12345678' })).status, 200);
-  pw.curta8 = '12345678'; const c = await as('curta8');
+  // primeiro acesso: só consegue ver quem é, trocar a senha ou sair
+  const c = new Client(); const l = await c.req('POST', '/api/login', { username: 'curta8', password: '12345678' });
+  assert.equal(l.json.user.mustChange, true);
+  assert.deepEqual((await c.req('GET', '/api/bootstrap')).json.reviews, []);
+  assert.equal((await c.req('POST', '/api/reviews', { name: 'Tentativa' })).status, 403);
   assert.equal((await c.req('POST', '/api/me/password', { current: '12345678', new: '1234567' })).status, 400);
+  assert.equal((await c.req('POST', '/api/me/password', { current: '12345678', new: '12345678' })).status, 400, 'tem de ser diferente');
   assert.equal((await c.req('POST', '/api/me/password', { current: 'errada123', new: 'nova-senha-8' })).status, 403);
   assert.equal((await c.req('POST', '/api/me/password', { current: '12345678', new: 'nova-senha-8' })).status, 200);
-  assert.equal((await c.req('GET', '/api/bootstrap')).status, 401, 'a sessão antiga é encerrada');
-  pw.curta8 = 'nova-senha-8'; await as('curta8');
+  assert.equal((await c.req('GET', '/api/bootstrap')).status, 401, 'a sessão antiga é encerrada: entra de novo');
+  const l2 = await c.req('POST', '/api/login', { username: 'curta8', password: 'nova-senha-8' });
+  assert.equal(l2.json.user.mustChange, false);
+  assert.equal((await c.req('POST', '/api/reviews', { name: 'Revisão da Oito' })).status, 200);
+  // o admin master redefine a senha: volta a ser obrigatório trocar
+  const id = (await j.req('GET', '/api/admin/users')).json.users.find(u => u.username === 'curta8').id;
+  assert.equal((await j.req('PATCH', '/api/admin/users/' + id, { password: 'redefinida-1' })).status, 200);
+  assert.equal((await c.req('POST', '/api/login', { username: 'curta8', password: 'redefinida-1' })).json.user.mustChange, true);
 });
-
 
 test('limite de tentativas de login', async () => {
   const c = new Client(); let last;

@@ -246,7 +246,7 @@ function renderLogin(msg) {
     el('button', { class: 'btn pri', type: 'submit' }, 'Entrar'), err);
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); err.textContent = '';
-    try { await api('/api/login', { method: 'POST', body: { username: u.value, password: p.value } }); await start(); }
+    try { await api('/api/login', { method: 'POST', body: { username: u.value, password: p.value } }); await start(p.value); }
     catch (x) { err.textContent = x.message; p.value = ''; p.focus(); }
   });
   const v = vesselEl();
@@ -258,9 +258,11 @@ function renderLogin(msg) {
 }
 
 /* ---------- navegação ---------- */
-async function start() {
+async function start(loginPw) {
   const b = await api('/api/bootstrap');
   S.user = b.user; S.reviews = b.reviews; S.rid = null; S.rb = null;
+  // Senha gerada (primeiro acesso ou redefinida pelo admin): troca obrigatória antes de qualquer outra coisa.
+  if (S.user.mustChange) { renderLogin(); changePassword({ forced: true, current: loginPw }); return; }
   await route();
 }
 function parseHash() {
@@ -393,9 +395,11 @@ function banner() {
 async function logout() { try { await api('/api/logout', { method: 'POST', body: {} }); } catch { /* */ } S.user = null; S.rb = null; S.rid = null; renderLogin(); }
 // Trocar a própria senha. Erro: o diálogo continua aberto, com a mensagem, para corrigir.
 // Sucesso: avisa e, no OK, volta ao login (o servidor encerra as sessões; entra-se com a senha nova).
-function changePassword() {
+// forced: primeiro acesso com senha gerada — não dá para fechar; a única saída além de salvar é "Sair".
+function changePassword({ forced = false, current = '' } = {}) {
   const d = $('#dlg');
   const cur = pwInput({ autocomplete: 'current-password' }), nw = pwInput({ autocomplete: 'new-password' }), nw2 = pwInput({ autocomplete: 'new-password' });
+  cur.input.value = current || '';
   const err = el('p', { class: 'err', role: 'alert' });
   const save = el('button', { class: 'btn pri', type: 'submit' }, 'Salvar');
   const fail = (msg, input) => { err.textContent = msg; save.disabled = false; input.focus(); input.select(); };
@@ -405,25 +409,31 @@ function changePassword() {
     if (!cur.input.value) return fail(t('Informe a senha atual.'), cur.input);
     if (nw.input.value.length < 8) return fail(t('A nova senha deve ter ao menos 8 caracteres.'), nw.input);
     if (nw.input.value !== nw2.input.value) return fail(t('As duas senhas novas não são iguais.'), nw2.input);
+    if (nw.input.value === cur.input.value) return fail(t('A nova senha precisa ser diferente da atual.'), nw.input);
     save.disabled = true;
     try { await api('/api/me/password', { method: 'POST', body: { current: cur.input.value, new: nw.input.value } }); }
     catch (x) { return fail(x.message, x.status === 403 ? cur.input : nw.input); }
     const ok = el('button', { class: 'btn pri', type: 'button', onclick: () => d.close() }, 'Ok');
+    d.oncancel = null;
     d.onclose = () => { S.user = null; S.rb = null; S.rid = null; renderLogin(); toast('Entre com a nova senha.'); };
     d.replaceChildren(el('h3', null, 'Senha alterada'),
       el('div', { class: 'body' }, el('p', { class: 'okmsg', role: 'status' }, 'Sua senha foi alterada com sucesso. Entre novamente com a nova senha.')),
       el('div', { class: 'acts' }, ok));
     ok.focus();
   } },
-    el('h3', null, 'Alterar senha'),
+    el('h3', null, forced ? 'Crie a sua senha' : 'Alterar senha'),
+    forced ? el('p', { class: 'intro' }, 'Você entrou com uma senha gerada pelo administrador. Para continuar, crie uma senha só sua; depois, entre de novo com ela.') : null,
     // Para o gerenciador de senhas do navegador saber de qual conta é a senha nova.
     el('input', { type: 'text', name: 'username', autocomplete: 'username', value: S.user.username, hidden: true, readonly: true, tabindex: '-1', 'aria-hidden': 'true' }),
     el('div', { class: 'body' }, field('Senha atual', cur.node), field('Nova senha', nw.node, 'Mínimo de 8 caracteres.'), field('Repita a nova senha', nw2.node), err),
-    el('div', { class: 'acts' }, el('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Cancelar'), save));
+    el('div', { class: 'acts' }, forced
+      ? el('button', { class: 'btn', type: 'button', onclick: () => { d.oncancel = null; d.close(); logout(); } }, 'Sair')
+      : el('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Cancelar'), save));
   d.onclose = null;
+  d.oncancel = forced ? (e) => e.preventDefault() : null;   // Esc não fecha a troca obrigatória
   d.replaceChildren(form);
   d.showModal();
-  cur.input.focus();
+  (current ? nw.input : cur.input).focus();
 }
 
 /* ---------- revisões (início) ---------- */
@@ -1245,7 +1255,7 @@ async function drawPeople(box) {
     const isNew = !!nu.name.value.trim();
     try {
       const r = await api(R('/members'), { method: 'POST', body: { username: nu.username.value, role: nu.role.value, tiebreaker: nu.tb.checked, name: isNew ? nu.name.value : undefined, password: isNew ? nu.password.value : undefined } });
-      if (r.created) await dialog('Conta criada', [t('Usuário: {u}', { u: nu.username.value.trim() }), el('br'), t('Senha inicial: {p}', { p: nu.password.value }), el('br'), 'Anote agora e envie à pessoa. Ela pode trocar a senha depois.'], [{ label: 'Ok', value: true, cls: 'pri' }]);
+      if (r.created) await dialog('Conta criada', [t('Usuário: {u}', { u: nu.username.value.trim() }), el('br'), t('Senha inicial: {p}', { p: nu.password.value }), el('br'), 'Anote agora e envie à pessoa. No primeiro acesso, ela terá de criar uma senha própria.'], [{ label: 'Ok', value: true, cls: 'pri' }]);
       refresh('Pessoa adicionada.');
     } catch (e) { toast(e.message, true); }
   } }, 'Adicionar');
@@ -1274,7 +1284,7 @@ async function viewUsers(main) {
     const ac = el('input', { type: 'checkbox', 'aria-label': 'Ativa' }); ac.checked = u.active; ac.addEventListener('change', () => patch(u.id, { active: ac.checked }));
     const rs = el('button', { class: 'btn sm', type: 'button', onclick: async () => {
       const pw = el('input', { type: 'text', value: randomPw(), autocomplete: 'off' });
-      const ok = await dialog(t('Redefinir senha de {nome}', { nome: u.name }), [field('Nova senha', pw, 'Anote e envie à pessoa; ela pode trocar depois.')], [{ label: 'Cancelar', value: false }, { label: 'Redefinir', value: true, cls: 'pri' }]);
+      const ok = await dialog(t('Redefinir senha de {nome}', { nome: u.name }), [field('Nova senha', pw, 'Anote e envie à pessoa; no próximo acesso, ela terá de criar uma senha própria.')], [{ label: 'Cancelar', value: false }, { label: 'Redefinir', value: true, cls: 'pri' }]);
       if (ok) patch(u.id, { password: pw.value }, 'Senha redefinida. As sessões dessa pessoa foram encerradas.');
     } }, 'Redefinir senha');
     return el('tr', null, el('td', null, nm, el('div', { class: 'meta' }, u.username)), el('td', null, ms), el('td', null, ac),
@@ -1285,7 +1295,7 @@ async function viewUsers(main) {
   const create = el('button', { class: 'btn pri', type: 'button', onclick: async () => {
     try {
       await api('/api/admin/users', { method: 'POST', body: { username: nu.username.value, name: nu.name.value, password: nu.password.value, master: nu.master.checked } });
-      await dialog('Conta criada', [t('Usuário: {u}', { u: nu.username.value.trim() }), el('br'), t('Senha inicial: {p}', { p: nu.password.value }), el('br'), 'Anote agora e envie à pessoa.'], [{ label: 'Ok', value: true, cls: 'pri' }]);
+      await dialog('Conta criada', [t('Usuário: {u}', { u: nu.username.value.trim() }), el('br'), t('Senha inicial: {p}', { p: nu.password.value }), el('br'), 'Anote agora e envie à pessoa. No próximo acesso, ela terá de criar uma senha própria.'], [{ label: 'Ok', value: true, cls: 'pri' }]);
       main.replaceChildren(); viewUsers(main);
     } catch (e) { toast(e.message, true); }
   } }, 'Criar conta');

@@ -104,7 +104,9 @@ function authUser(req) {
   return u;
 }
 
-const publicUser = (u) => ({ id: u.id, username: u.username, name: u.name, master: !!u.master });
+const publicUser = (u) => ({ id: u.id, username: u.username, name: u.name, master: !!u.master, mustChange: !!u.must_change });
+// Enquanto a senha gerada não for trocada, só isto funciona: ver quem é, trocar a senha e sair.
+const MUST_CHANGE_OK = new Set(['GET /api/bootstrap', 'POST /api/me/password', 'POST /api/logout']);
 
 /* ---------- acesso por revisão ---------- */
 // Quem não é membro (nem admin master) recebe 404: a revisão "não existe" para ele.
@@ -247,7 +249,8 @@ async function createAccount({ username, name, password, master = false }) {
   if (password.length < 8 || password.length > 200) throw bad('A senha deve ter ao menos 8 caracteres.');
   if (db.prepare('SELECT 1 FROM users WHERE username=?').get(username)) throw new HttpError(409, 'Esse usuário já existe.');
   const hash = await hashPassword(password);
-  return Number(db.prepare('INSERT INTO users(username,name,master,active,pass_hash,created_at) VALUES(?,?,?,1,?,?)').run(username, name, master ? 1 : 0, hash, now()).lastInsertRowid);
+  // Senha inicial definida por outra pessoa: a conta troca no primeiro acesso.
+  return Number(db.prepare('INSERT INTO users(username,name,master,active,pass_hash,created_at,must_change) VALUES(?,?,?,1,?,?,1)').run(username, name, master ? 1 : 0, hash, now()).lastInsertRowid);
 }
 
 function csvCell(v) {
@@ -334,14 +337,15 @@ route('POST', '/api/logout', { auth: true }, (c) => {
   return { ok: true };
 });
 
-route('GET', '/api/bootstrap', { auth: true }, (c) => ({ user: publicUser(c.user), reviews: listReviews(c.user) }));
+route('GET', '/api/bootstrap', { auth: true }, (c) => ({ user: publicUser(c.user), reviews: c.user.must_change ? [] : listReviews(c.user) }));
 
 route('POST', '/api/me/password', { auth: true }, async (c) => {
   const cur = String(c.body.current || ''), nw = String(c.body.new || '');
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(c.user.id);
   if (!(await verifyPassword(cur, u.pass_hash))) throw new HttpError(403, 'Senha atual incorreta.');
   if (nw.length < 8 || nw.length > 200) throw bad('A nova senha deve ter ao menos 8 caracteres.');
-  db.prepare('UPDATE users SET pass_hash=? WHERE id=?').run(await hashPassword(nw), u.id);
+  if (nw === cur) throw bad('A nova senha precisa ser diferente da atual.');
+  db.prepare('UPDATE users SET pass_hash=?, must_change=0 WHERE id=?').run(await hashPassword(nw), u.id);
   db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);   // entra de novo com a senha nova, em todos os aparelhos
   addLog({ actor: u.id, action: 'senha_alterada' });
   return { ok: true };
@@ -836,7 +840,7 @@ route('PATCH', `/api/admin/users/${ID}`, { auth: true, master: true }, async (c)
   }
   tx(() => {
     db.prepare('UPDATE users SET name=?,master=?,active=? WHERE id=?').run(next.name, next.master, next.active, id);
-    if (hash) db.prepare('UPDATE users SET pass_hash=? WHERE id=?').run(hash, id);
+    if (hash) db.prepare('UPDATE users SET pass_hash=?, must_change=1 WHERE id=?').run(hash, id);
     if (hash || !next.active) db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
     if (Object.keys(changes).length) addLog({ actor: c.user.id, action: 'usuario_alterado', detail: { usuario: u.username, mudancas: changes } });
     if (hash) addLog({ actor: c.user.id, action: 'senha_redefinida', detail: { usuario: u.username } });
@@ -884,6 +888,7 @@ async function handle(req, res) {
       const params = url.pathname.match(r.re).slice(1);
       let user = r.opts.auth ? authUser(req) : null;
       if (r.opts.auth && !user) throw new HttpError(401, 'Sessão expirada. Entre novamente.');
+      if (user && user.must_change && !MUST_CHANGE_OK.has(method + ' ' + url.pathname)) throw new HttpError(403, 'Troque a senha gerada antes de continuar.');
       if (r.opts.master && !user.master) throw new HttpError(403, 'Acesso restrito ao admin master.');
       if (user && req.headers['x-view-as']) user = viewAsUser(user, req.headers['x-view-as'], method, url.pathname);
       const body = method === 'GET' || method === 'HEAD' ? {} : await readBody(req, r.opts.body || 64 * 1024);

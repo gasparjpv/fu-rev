@@ -464,6 +464,7 @@ dialog .body p{margin:0}
 dialog .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
 dialog input{width:100%;margin-top:6px}
 dialog .err{margin:0}
+dialog .intro{margin:2px 0 6px;color:var(--ink2);font-size:14.5px}
 dialog .okmsg{color:var(--ink);font-size:15.5px}
 .pwwrap{position:relative;display:block}
 .pwwrap input{padding-right:46px}

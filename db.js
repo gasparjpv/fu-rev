@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS users(
   master INTEGER NOT NULL DEFAULT 0,
   active INTEGER NOT NULL DEFAULT 1,
   pass_hash TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  must_change INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS sessions(
   token_hash TEXT PRIMARY KEY,
@@ -202,6 +203,12 @@ function slug(s) {
 }
 
 migrate();
+// Troca obrigatória da senha gerada (senha inicial ou redefinida pelo admin) no primeiro acesso.
+// Bancos antigos: ao criar a coluna, marca quem nunca trocou a própria senha (menos os admins master).
+if (!columns('users').includes('must_change')) {
+  db.exec('ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0');
+  db.exec("UPDATE users SET must_change=1 WHERE master=0 AND id NOT IN (SELECT actor_id FROM log WHERE action='senha_alterada' AND actor_id IS NOT NULL)");
+}
 db.exec('PRAGMA foreign_keys=ON');
 
 // Carga inicial: admin master sempre; a revisão importada do Rayyan, se seed/seed.json existir. Só roda uma vez.
@@ -223,8 +230,8 @@ async function seedIfEmpty(log = console.log) {
   db.exec('BEGIN');
   try {
     for (const c of created) {
-      userIds[c.name] = Number(db.prepare('INSERT INTO users(username,name,master,active,pass_hash,created_at) VALUES(?,?,?,1,?,?)')
-        .run(c.username, c.name, c.name === 'João' ? 1 : 0, c.hash, ts).lastInsertRowid);
+      userIds[c.name] = Number(db.prepare('INSERT INTO users(username,name,master,active,pass_hash,created_at,must_change) VALUES(?,?,?,1,?,?,?)')
+        .run(c.username, c.name, c.name === 'João' ? 1 : 0, c.hash, ts, c.generated ? 1 : 0).lastInsertRowid);
     }
     if (seed) {
       const rid = Number(db.prepare('INSERT INTO reviews(name,description,published,created_by,created_at) VALUES(?,?,0,?,?)')
