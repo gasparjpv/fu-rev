@@ -3,6 +3,10 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.5.5] — 2026-12-10
+
+- Etapas: espaço entre a lista de etapas e o painel do fluxograma PRISMA, igual ao espaço entre as etapas.
+
 ## [1.5.4] — 2026-12-10
 
 - **Backup semanal da produção** (`scripts/backup-semanal.sh`, pelo cron do servidor, domingo 03:30): uma pasta por
@@ -160,3 +164,5 @@ Primeira versão estável.
 | 2026-12-10 | 1.5.0 | — | não iniciou: faltava `extraction.js` na imagem (corrigido na 1.5.1) |
 | 2026-12-10 | 1.5.1 | fa2b5f1107 | formulário de extração, QUADAS-2 e manual (correção da imagem da 1.5.0) |
 | 2026-12-10 | 1.5.2 | 04fe3556ff | manual da criação da revisão e dos protocolos |
+| 2026-12-10 | 1.5.3 | 0f96154e0d | fluxograma PRISMA 2020 (SVG, PNG, TikZ e kit LaTeX) |
+| — | 1.5.4 | — | só scripts de backup no servidor; a imagem não muda |

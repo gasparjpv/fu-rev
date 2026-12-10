@@ -816,6 +816,7 @@ main.wrap.wide{max-width:1680px}
 
 /* etapas: o caminho da revisão, passo a passo */
 .flow{list-style:none;margin:0;padding:0;display:grid;gap:14px;max-width:860px}
+.flow + .panel{margin-top:14px}
 .fstage{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px 22px}
 .fstage.next{background:transparent;border-style:dashed}
 .fstage.next .fhead{opacity:.6}
