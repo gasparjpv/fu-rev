@@ -13,6 +13,7 @@ const { findAbstracts, queueWaitMs, GLOBAL_GAP } = require('./abstracts');
 const apiKeys = require('./apikeys');
 const { findPdf, fetchBibtex, isPdf, MAX_PDF } = require('./pdfs');
 const latex = require('./latex');
+const ai = require('./ai');
 
 const PORT = Number(process.env.PORT) || 3000;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === 'true';
@@ -138,20 +139,42 @@ function access(user, rid) {
   const role = m ? m.role : null;
   const canAdmin = !!user.master || role === 'admin';
   const canScreen = !!m && (role === 'reviewer' || (role === 'admin' && !!m.screens));
-  return { r, m, role, canAdmin, canScreen, tiebreaker: !!(m && m.tiebreaker && canScreen), seesAll: canAdmin || role === 'viewer' || !!r.published || r.stage >= SYNTH };
+  return { r, m, role, canAdmin, canScreen, tiebreaker: !!(m && m.tiebreaker && canScreen && r.stage === TIEBREAK_STAGE), seesAll: canAdmin || role === 'viewer' || !!r.published || r.stage >= SYNTH };
 }
 const needAdmin = (ax) => { if (!ax.canAdmin) throw new HttpError(403, 'Acesso restrito ao administrador desta revisão.'); };
 
-// Quem faz triagem: revisores e admins que também triam, com conta ativa.
-const screeners = (rid) => db.prepare(`SELECT u.id,u.name,m.role,m.tiebreaker FROM members m JOIN users u ON u.id=m.user_id
-  WHERE m.review_id=? AND u.active=1 AND (m.role='reviewer' OR (m.role='admin' AND m.screens=1)) ORDER BY u.id`).all(rid)
-  .map(s => ({ ...s, tiebreaker: !!s.tiebreaker }));
+// Desempate só na etapa 1 (título e resumo). No texto completo, todos os que fazem triagem leem e decidem,
+// inclusive quem desempatou a etapa 1; quando divergem, o artigo é decidido em colegiado depois de publicar.
+const TIEBREAK_STAGE = 1;
+// Quem faz triagem numa etapa: revisores e admins que também triam, com conta ativa. Numa etapa encerrada,
+// só quem triou nela, com o papel que tinha (stage_roles); na etapa aberta, os membros de agora.
+function screeners(rid, stage) {
+  const list = db.prepare(`SELECT u.id,u.name,m.role,m.tiebreaker FROM members m JOIN users u ON u.id=m.user_id
+    WHERE m.review_id=? AND u.active=1 AND (m.role='reviewer' OR (m.role='admin' AND m.screens=1)) ORDER BY u.id`).all(rid)
+    .map(s => ({ ...s, tiebreaker: !!s.tiebreaker && stage === TIEBREAK_STAGE }));
+  const snap = db.prepare('SELECT user_id,tiebreaker FROM stage_roles WHERE review_id=? AND stage=?').all(rid, stage);
+  if (!snap.length) return list;
+  const was = new Map(snap.map(x => [x.user_id, !!x.tiebreaker && stage === TIEBREAK_STAGE]));
+  return list.filter(s => was.has(s.id)).map(s => ({ ...s, tiebreaker: was.get(s.id) }));
+}
+// Papéis de uma etapa: quem decide (primaries), quem desempata (tbs) e se a etapa tem desempate.
+function rolesOf(rid, stage) {
+  const users = screeners(rid, stage);
+  return { users, primaries: users.filter(u => !u.tiebreaker).map(u => u.id), tbs: users.filter(u => u.tiebreaker).map(u => u.id), tiebreak: stage === TIEBREAK_STAGE };
+}
+// Guarda quem triou a etapa que se encerra (ao iniciar a seguinte).
+function snapRoles(rid, stage) {
+  db.prepare('DELETE FROM stage_roles WHERE review_id=? AND stage=?').run(rid, stage);
+  const ins = db.prepare('INSERT INTO stage_roles(review_id,stage,user_id,tiebreaker) VALUES(?,?,?,?)');
+  for (const s of screeners(rid, stage)) ins.run(rid, stage, s.id, s.tiebreaker ? 1 : 0);
+}
 const criteriaOf = (rid) => db.prepare("SELECT code AS id, kind, short, full FROM criteria WHERE review_id=? ORDER BY CASE kind WHEN 'I' THEN 0 ELSE 1 END, position, id").all(rid);
 const membersOf = (rid) => db.prepare(`SELECT u.id,u.name,u.username,u.active,m.role,m.tiebreaker,m.screens FROM members m JOIN users u ON u.id=m.user_id
   WHERE m.review_id=? ORDER BY CASE m.role WHEN 'admin' THEN 0 WHEN 'reviewer' THEN 1 ELSE 2 END, u.name`).all(rid)
   .map(u => ({ ...u, active: !!u.active, tiebreaker: !!u.tiebreaker, screens: !!u.screens }));
 
-function computeStatus(decs, primaries, tiebreakers) {
+// tiebreak = false (texto completo): revisores divergentes deixam o artigo "divergente", decidido em colegiado.
+function computeStatus(decs, primaries, tiebreakers, tiebreak = true) {
   const got = primaries.map(id => decs[id]).filter(Boolean);
   if (!got.length) return { status: 'pendente', conflict: false };
   if (got.length < primaries.length) return { status: 'aguardando_revisor', conflict: false };
@@ -160,6 +183,7 @@ function computeStatus(decs, primaries, tiebreakers) {
     const d = got[0];
     return { status: d === 'I' ? 'incluido_consenso' : d === 'E' ? 'excluido_consenso' : 'duvida_consenso', conflict: false };
   }
+  if (!tiebreak) return { status: 'divergente', conflict: false };
   const t = tiebreakers.map(id => decs[id]).find(Boolean);
   if (!t) return { status: 'aguardando_desempate', conflict: true };
   return { status: t === 'I' ? 'incluido_desempate' : t === 'E' ? 'excluido_desempate' : 'talvez_desempate', conflict: true };
@@ -173,8 +197,7 @@ const MAX_STAGE = 3, SYNTH = 3;
 const PASS = new Set(['incluido_consenso', 'incluido_desempate']);
 // Situação final de cada artigo numa etapa (só entre os artigos da etapa; ids = null → todos).
 function stageStatuses(rid, stage, ids) {
-  const users = screeners(rid), scr = new Set(users.map(u => u.id));
-  const primaries = users.filter(u => !u.tiebreaker).map(u => u.id), tbs = users.filter(u => u.tiebreaker).map(u => u.id);
+  const { users, primaries, tbs, tiebreak } = rolesOf(rid, stage), scr = new Set(users.map(u => u.id));
   const by = new Map();
   for (const d of db.prepare('SELECT d.article_id,d.user_id,d.dec FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.stage=?').all(rid, stage)) {
     if (!scr.has(d.user_id)) continue;
@@ -184,7 +207,7 @@ function stageStatuses(rid, stage, ids) {
   const out = new Map(), nr = notRetrieved(rid, stage);
   for (const { id } of db.prepare('SELECT id FROM articles WHERE review_id=? AND dup_of IS NULL').all(rid)) {
     if (ids && !ids.has(id)) continue;
-    out.set(id, nr.has(id) ? 'nao_obtido' : computeStatus(by.get(id) || {}, primaries, tbs).status);
+    out.set(id, nr.has(id) ? 'nao_obtido' : computeStatus(by.get(id) || {}, primaries, tbs, tiebreak).status);
   }
   return out;
 }
@@ -193,7 +216,7 @@ const pendingTiebreaks = (rid, stage) => [...stageStatuses(rid, stage, stageMemb
 // Pendências de quem abre a revisão, na etapa atual, cada uma com o filtro que leva à tela certa.
 // Segue a visibilidade: o revisor comum nunca recebe contagem de desempates (revelaria as divergências);
 // o revisor de desempate vê a própria fila; o admin vê as suas e o andamento de cada pessoa.
-const MAYBE_ST = new Set(['duvida_consenso', 'talvez_desempate']);
+const MAYBE_ST = new Set(['duvida_consenso', 'talvez_desempate', 'divergente']);
 const decidedBy = (rid, uid, stage, ids) => db.prepare('SELECT d.article_id FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.user_id=? AND d.stage=?')
   .all(rid, uid, stage).filter(d => ids.has(d.article_id)).length;
 // Números da etapa atual para a aba Etapas (admin): o fluxo passo a passo, do PDF ao início da etapa seguinte.
@@ -209,7 +232,7 @@ function flowOf(ax) {
     total: ids.size, open: count(s => s === 'pendente' || s === 'aguardando_revisor'), waitTb, doneTb,
     included: count(s => PASS.has(s)), excluded: count(s => s.startsWith('excluido')), maybeAll: count(s => MAYBE_ST.has(s)),
     maybe: [...st].filter(([id, s]) => MAYBE_ST.has(s) && !picks.has(id)).length,
-    people: screeners(rid).map(s => ({ id: s.id, name: s.name, tiebreaker: s.tiebreaker, done: s.tiebreaker ? doneTb : decidedBy(rid, s.id, stage, ids), total: s.tiebreaker ? waitTb + doneTb : ids.size })),
+    people: screeners(rid, stage).map(s => ({ id: s.id, name: s.name, tiebreaker: s.tiebreaker, done: s.tiebreaker ? doneTb : decidedBy(rid, s.id, stage, ids), total: s.tiebreaker ? waitTb + doneTb : ids.size })),
     pdf: null, next: { num: stage + 1, articles: stageCount(rid, stage + 1) },
   };
   if (stage >= 2) {
@@ -227,7 +250,7 @@ function pendingOf(ax, user) {
   const st = stageStatuses(rid, stage, ids);
   const waitTb = [...st.values()].filter(s => s === 'aguardando_desempate').length;
   const decided = (uid) => decidedBy(rid, uid, stage, ids);
-  const scr = screeners(rid);
+  const scr = screeners(rid, stage);
   // Depois de publicar, as decisões travam: não há o que decidir.
   if (ax.canScreen && !r.published) {
     if (ax.tiebreaker) { if (waitTb) items.push({ kind: 'tiebreak', n: waitTb }); }
@@ -285,7 +308,7 @@ function toScreen(rid, stage) {
 // Em nome de quem a ação é feita. Só o admin da revisão escolhe outra pessoa, e ela precisa fazer triagem.
 function targetFor(user, ax, asParam) {
   const id = asParam == null || asParam === '' ? user.id : Number(asParam);
-  const scr = screeners(ax.r.id);
+  const scr = screeners(ax.r.id, ax.r.stage);
   if (id === user.id) return { target: user, screener: scr.find(s => s.id === user.id) || null };
   if (!ax.canAdmin) throw new HttpError(403, 'Apenas o administrador da revisão pode agir em nome de outro usuário.');
   const s = scr.find(x => x.id === id);
@@ -302,10 +325,8 @@ function articleAccess(user, aid) {
 function buildArticles(ax, target, screener, stage = ax.r.stage) {
   const rid = ax.r.id, all = ax.seesAll || stage < ax.r.stage;
   const members = stageMembers(rid, stage);
-  const users = screeners(rid);
+  const { users, primaries, tbs, tiebreak } = rolesOf(rid, stage);
   const scrIds = new Set(users.map(u => u.id));
-  const primaries = users.filter(u => !u.tiebreaker).map(u => u.id);
-  const tbs = users.filter(u => u.tiebreaker).map(u => u.id);
   const names = Object.fromEntries(db.prepare('SELECT id,name FROM users').all().map(u => [u.id, u.name]));
   const arts = db.prepare("SELECT id,art_code AS art,title,year,journal,doi,source,url,scholar,abstract,authors,bibtex<>'' AS has_bib FROM articles WHERE review_id=? AND dup_of IS NULL ORDER BY id").all(rid)
     .filter(a => !members || members.has(a.id));
@@ -340,7 +361,7 @@ function buildArticles(ax, target, screener, stage = ax.r.stage) {
   return arts.map(a => {
     const m = byArt.get(a.id) || {};
     const un = nr.get(a.id);
-    const st = un ? { status: 'nao_obtido', conflict: false } : computeStatus(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.dec])), primaries, tbs);
+    const st = un ? { status: 'nao_obtido', conflict: false } : computeStatus(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.dec])), primaries, tbs, tiebreak);
     const mine = screener && m[target.id] ? { dec: m[target.id].dec, codes: JSON.parse(m[target.id].codes), updated_at: m[target.id].updated_at } : null;
     const p = pdfs.get(a.id);
     const o = { ...a, mine, unavailable: un ? { reason: un.reason, by: un.user_id, at: un.ts } : null, comments: comByArt.get(a.id) || [], pdf: p ? { name: p.filename, size: p.size, source: p.source, by: p.uploaded_by, at: p.uploaded_at } : null, notes: notes.get(a.id) || 0 };
@@ -362,7 +383,7 @@ function reviewSummary(user, r) {
   const screens = !!m && (m.role === 'reviewer' || (m.role === 'admin' && !!m.screens));
   const done = screens && r.stage !== SYNTH ? db.prepare('SELECT d.article_id FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.user_id=? AND d.stage=?').all(r.id, user.id, r.stage).filter(d => !members || members.has(d.article_id)).length : null;
   const people = db.prepare('SELECT COUNT(*) n FROM members m JOIN users u ON u.id=m.user_id WHERE m.review_id=? AND u.active=1').get(r.id).n;
-  return { id: r.id, name: r.name, description: r.description, published: !!r.published, stage: r.stage, created_at: r.created_at, role: m ? m.role : null, tiebreaker: !!(m && m.tiebreaker), screens, articles: n, done, people, pending: pendingOf(access(user, r.id), user).total };
+  return { id: r.id, name: r.name, description: r.description, published: !!r.published, stage: r.stage, created_at: r.created_at, role: m ? m.role : null, tiebreaker: !!(m && m.tiebreaker && r.stage === TIEBREAK_STAGE), screens, articles: n, done, people, pending: pendingOf(access(user, r.id), user).total };
 }
 function listReviews(user) {
   const rows = user.master ? db.prepare('SELECT * FROM reviews ORDER BY id DESC').all()
@@ -474,7 +495,7 @@ const ID = '(\\d+)';
 
 // Versão = resumo do código que está rodando (servidor + public/). Serve para conferir se o deploy pegou a versão nova.
 const VERSION = (() => {
-  const files = ['server.js', 'db.js', 'bib.js', 'dedup.js', 'abstracts.js', 'apikeys.js', 'pdfs.js', 'latex.js'];
+  const files = ['server.js', 'db.js', 'bib.js', 'dedup.js', 'abstracts.js', 'apikeys.js', 'pdfs.js', 'latex.js', 'ai.js'];
   const walk = (d) => fs.readdirSync(path.join(__dirname, d), { withFileTypes: true })
     .flatMap(e => e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]);
   const h = crypto.createHash('sha256');
@@ -551,6 +572,18 @@ route('POST', '/api/reviews', { auth: true }, (c) => {
       catch (e) { if (e.status === 400) throw bad(e.message); throw e; }
     }
     if (set.size) addLog({ actor: c.user.id, review: rid, action: 'chaves_api', detail: { gravadas: [...set], removidas: [], copiadas_de: from || undefined } });
+    // IA escolhida na criação (fornecedor e modelo), usada depois para o protocolo PROSPERO.
+    const aic = c.body.ai;
+    if (aic && typeof aic === 'object') {
+      if (!ai.modelOf(aic.provider, aic.model)) throw bad('Modelo de IA desconhecido.');
+      apiKeys.setAi(rid, c.user.id, aic.provider, aic.model);
+      addLog({ actor: c.user.id, review: rid, action: 'ia_config', detail: { fornecedor: aic.provider, modelo: aic.model } });
+    }
+    if (c.body.protocolUsage && typeof c.body.protocolUsage === 'object') {
+      const u = c.body.protocolUsage;
+      addLog({ actor: c.user.id, review: rid, action: 'ia_protocolo', detail: { tipo: 'planejamento', fornecedor: String(u.provider || ''), modelo: String(u.model || ''),
+        tokens_entrada: +u.input || 0, tokens_saida: +u.output || 0, custo_usd: +u.usd || 0, segundos: +u.seconds || 0 } });
+    }
     return { id: rid };
   });
 });
@@ -568,7 +601,7 @@ route('GET', `/api/reviews/${ID}`, { auth: true }, (c) => {
     stages: Array.from({ length: r.stage }, (_, i) => ({ num: i + 1, articles: stageCount(r.id, i + 1), published: i + 1 < r.stage || !!r.published })),
     next: ax.canAdmin && r.stage < MAX_STAGE ? { num: r.stage + 1, articles: stageCount(r.id, r.stage + 1), tiebreaks: pendingTiebreaks(r.id, r.stage) } : null,
     me: { role: ax.role, canAdmin: ax.canAdmin, canScreen: ax.canScreen, tiebreaker: ax.tiebreaker, canComment: ax.canScreen || ax.canAdmin },
-    seesAll: ax.seesAll, criteria: criteriaOf(r.id), members: membersOf(r.id), screeners: screeners(r.id).map(s => s.id),
+    seesAll: ax.seesAll, criteria: criteriaOf(r.id), members: membersOf(r.id), screeners: screeners(r.id, r.stage).map(s => s.id),
   };
 });
 
@@ -609,8 +642,9 @@ route('DELETE', `/api/reviews/${ID}`, { auth: true }, (c) => {
     for (const sql of [
       'DELETE FROM decisions WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
       'DELETE FROM comments WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
-      'DELETE FROM annotations WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)', 'DELETE FROM article_pdfs WHERE review_id=?',
-      'DELETE FROM stage_picks WHERE review_id=?', 'DELETE FROM not_retrieved WHERE review_id=?', 'DELETE FROM dup_ignore WHERE review_id=?', 'DELETE FROM imports WHERE review_id=?', 'DELETE FROM review_keys WHERE review_id=?', 'DELETE FROM criteria WHERE review_id=?',
+      'DELETE FROM annotations WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)', 'DELETE FROM article_fields WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
+      'DELETE FROM article_pdfs WHERE review_id=?', 'DELETE FROM stage_roles WHERE review_id=?',
+      'DELETE FROM stage_picks WHERE review_id=?', 'DELETE FROM not_retrieved WHERE review_id=?', 'DELETE FROM dup_ignore WHERE review_id=?', 'DELETE FROM imports WHERE review_id=?', 'DELETE FROM review_keys WHERE review_id=?', 'DELETE FROM review_ai WHERE review_id=?', 'DELETE FROM review_protocol WHERE review_id=?', 'DELETE FROM criteria WHERE review_id=?',
       'DELETE FROM members WHERE review_id=?', 'DELETE FROM articles WHERE review_id=?', 'DELETE FROM reviews WHERE id=?',
     ]) db.prepare(sql).run(r.id);
     addLog({ actor: c.user.id, review: r.id, action: 'revisao_excluida', detail: { nome: r.name, ...counts } });
@@ -986,7 +1020,11 @@ function ensureBib(rid, aid) {
 }
 
 /* ----- anotações no PDF: trecho marcado, nota e critério; mesma visibilidade dos comentários ----- */
-const noteView = (n) => ({ id: n.id, stage: n.stage, user_id: n.user_id, user: n.user, page: n.page, quote: n.quote, note: n.note, code: n.code, rects: JSON.parse(n.rects), created_at: n.created_at, edited_at: n.edited_at });
+const noteView = (n) => ({ id: n.id, stage: n.stage, user_id: n.user_id, user: n.user, page: n.page, quote: n.quote, note: n.note, code: n.code, field: n.field || '', rects: JSON.parse(n.rects), created_at: n.created_at, edited_at: n.edited_at });
+// Ficha de leitura do texto completo: cada campo recebe texto escrito e trechos marcados no PDF (anotação com field).
+const NOTE_FIELDS = ['objetivo', 'contribuicoes', 'dataset', 'metodologia', 'resultados', 'achados', 'discussao', 'limitacoes'];
+const FIELD_LABEL = { objetivo: 'Objetivo', contribuicoes: 'Contribuições', dataset: 'Dataset', metodologia: 'Metodologia', resultados: 'Resultados',
+  achados: 'Achados principais', discussao: 'Discussão', limitacoes: 'Limitações' };
 function cleanRects(v) {
   if (v == null) return [];
   if (!Array.isArray(v) || v.length > 400) throw bad('Marcação inválida.');
@@ -997,38 +1035,48 @@ function cleanRects(v) {
   });
 }
 function noteInput(rid, b) {
-  const note = String(b.note ?? '').trim(), code = String(b.code || '');
+  const note = String(b.note ?? '').trim(), field = String(b.field || '');
+  const code = field ? '' : String(b.code || '');
   if (note.length > 4000) throw bad('Nota longa demais (máx. 4000 caracteres).');
+  if (field && !NOTE_FIELDS.includes(field)) throw bad('Campo da ficha inválido.');
   if (code && !criteriaOf(rid).some(x => x.id === code)) throw bad('Critério inválido.');
-  return { note, code };
+  return { note, code, field };
 }
-const NOTE_SQL = 'SELECT n.*, u.name user FROM annotations n JOIN users u ON u.id=n.user_id';
-route('GET', `/api/articles/${ID}/annotations`, { auth: true }, (c) => {
-  const { a, ax } = articleAccess(c.user, Number(c.params[0]));
-  const { target } = targetFor(c.user, ax, c.query.get('as'));
-  const stage = stageFor(ax, c.query.get('stage')), all = ax.seesAll || stage < ax.r.stage;
-  const rows = db.prepare(NOTE_SQL + ' WHERE n.article_id=? AND ' + (stage === SYNTH ? 'n.stage<=?' : 'n.stage=?') + ' ORDER BY n.page, n.id').all(a.id, stage).filter(n => all || n.user_id === target.id);
-  return { stage, closed: stage < ax.r.stage, citekey: citeKeys(ax.r.id).get(a.id), annotations: rows.map(noteView) };
-});
-route('POST', `/api/articles/${ID}/annotations`, { auth: true }, (c) => {
-  const { a, ax } = articleAccess(c.user, Number(c.params[0]));
+// Quem pode anotar (e preencher a ficha) agora, em nome de quem, e em qual etapa.
+function noteTarget(c, a, ax) {
   const { target, screener } = targetFor(c.user, ax, c.body.as);
   if (!screener && !(target.id === c.user.id && ax.canAdmin)) throw new HttpError(403, ax.role === 'viewer' ? 'Visualizadores só podem consultar a triagem.' : 'Você não pode anotar nesta revisão.');
   const stage = ax.r.stage;
   if (c.body.stage != null && Number(c.body.stage) !== stage) throw new HttpError(409, 'Essa etapa já foi encerrada: não recebe novas anotações.');
   if (a.dup_of) throw bad('Este artigo foi marcado como duplicado.');
   if (!inStage(ax.r.id, stage, a.id)) throw new HttpError(409, 'Este artigo não está na etapa atual.');
+  return { target, stage };
+}
+const FIELD_SQL = 'SELECT f.*, u.name user FROM article_fields f JOIN users u ON u.id=f.user_id';
+const fieldView = (f) => ({ user_id: f.user_id, user: f.user, stage: f.stage, field: f.field, text: f.text, updated_at: f.updated_at });
+const NOTE_SQL = 'SELECT n.*, u.name user FROM annotations n JOIN users u ON u.id=n.user_id';
+route('GET', `/api/articles/${ID}/annotations`, { auth: true }, (c) => {
+  const { a, ax } = articleAccess(c.user, Number(c.params[0]));
+  const { target } = targetFor(c.user, ax, c.query.get('as'));
+  const stage = stageFor(ax, c.query.get('stage')), all = ax.seesAll || stage < ax.r.stage;
+  const rows = db.prepare(NOTE_SQL + ' WHERE n.article_id=? AND ' + (stage === SYNTH ? 'n.stage<=?' : 'n.stage=?') + ' ORDER BY n.page, n.id').all(a.id, stage).filter(n => all || n.user_id === target.id);
+  const fields = db.prepare(FIELD_SQL + ' WHERE f.article_id=? AND ' + (stage === SYNTH ? 'f.stage<=?' : 'f.stage=?') + ' ORDER BY f.stage, u.name').all(a.id, stage).filter(f => all || f.user_id === target.id);
+  return { stage, closed: stage < ax.r.stage, citekey: citeKeys(ax.r.id).get(a.id), annotations: rows.map(noteView), fields: fields.map(fieldView) };
+});
+route('POST', `/api/articles/${ID}/annotations`, { auth: true }, (c) => {
+  const { a, ax } = articleAccess(c.user, Number(c.params[0]));
+  const { target, stage } = noteTarget(c, a, ax);
   const page = Number(c.body.page);
   if (!Number.isInteger(page) || page < 1 || page > 10000) throw bad('Página inválida.');
   const quote = String(c.body.quote || '').replace(/\s+/g, ' ').trim();
   if (quote.length > 3000) throw bad('Trecho longo demais (máx. 3000 caracteres).');
-  const { note, code } = noteInput(ax.r.id, c.body), rects = cleanRects(c.body.rects);
+  const { note, code, field } = noteInput(ax.r.id, c.body), rects = cleanRects(c.body.rects);
   if (!quote && !note) throw bad('Marque um trecho ou escreva uma nota.');
   return tx(() => {
-    const id = Number(db.prepare('INSERT INTO annotations(article_id,user_id,stage,page,quote,note,code,rects,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
-      .run(a.id, target.id, stage, page, quote, note, code, JSON.stringify(rects), now()).lastInsertRowid);
+    const id = Number(db.prepare('INSERT INTO annotations(article_id,user_id,stage,page,quote,note,code,field,rects,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(a.id, target.id, stage, page, quote, note, code, field, JSON.stringify(rects), now()).lastInsertRowid);
     addLog({ actor: c.user.id, behalf: target.id !== c.user.id ? target.id : null, article: a.id, review: ax.r.id, action: 'anotacao_criada',
-      detail: { anotacao_id: id, etapa: stage, pagina: page, trecho: quote, nota: note, criterio: code } });
+      detail: { anotacao_id: id, etapa: stage, pagina: page, trecho: quote, nota: note, criterio: code, campo: field || undefined } });
     ensureBib(ax.r.id, a.id);
     return { annotation: noteView(db.prepare(NOTE_SQL + ' WHERE n.id=?').get(id)) };
   });
@@ -1044,13 +1092,13 @@ function ownNote(c) {
 }
 route('PUT', `/api/annotations/${ID}`, { auth: true }, (c) => {
   const { row, ax } = ownNote(c);
-  const { note, code } = noteInput(ax.r.id, c.body);
+  const { note, code, field } = noteInput(ax.r.id, c.body);
   if (!row.quote && !note) throw bad('Sem trecho marcado, a nota não pode ficar vazia.');
-  if (note === row.note && code === row.code) return { annotation: noteView(row) };
+  if (note === row.note && code === row.code && field === row.field) return { annotation: noteView(row) };
   return tx(() => {
-    db.prepare('UPDATE annotations SET note=?, code=?, edited_at=? WHERE id=?').run(note, code, now(), row.id);
+    db.prepare('UPDATE annotations SET note=?, code=?, field=?, edited_at=? WHERE id=?').run(note, code, field, now(), row.id);
     addLog({ actor: c.user.id, behalf: row.user_id !== c.user.id ? row.user_id : null, article: row.article_id, review: ax.r.id, action: 'anotacao_editada',
-      detail: { anotacao_id: row.id, nota_de: row.note, nota_para: note, criterio_de: row.code, criterio_para: code } });
+      detail: { anotacao_id: row.id, nota_de: row.note, nota_para: note, criterio_de: row.code, criterio_para: code, campo_de: row.field, campo_para: field } });
     return { annotation: noteView(db.prepare(NOTE_SQL + ' WHERE n.id=?').get(row.id)) };
   });
 });
@@ -1059,8 +1107,31 @@ route('DELETE', `/api/annotations/${ID}`, { auth: true }, (c) => {
   return tx(() => {
     db.prepare('DELETE FROM annotations WHERE id=?').run(row.id);
     addLog({ actor: c.user.id, behalf: row.user_id !== c.user.id ? row.user_id : null, article: row.article_id, review: ax.r.id, action: 'anotacao_removida',
-      detail: { anotacao_id: row.id, pagina: row.page, trecho: row.quote, nota: row.note, criterio: row.code } });
+      detail: { anotacao_id: row.id, pagina: row.page, trecho: row.quote, nota: row.note, criterio: row.code, campo: row.field || undefined } });
     return { ok: true };
+  });
+});
+// Texto escrito num campo da ficha de leitura (vazio apaga). Mesmas regras de quem anota.
+route('PUT', `/api/articles/${ID}/fields`, { auth: true }, (c) => {
+  const { a, ax } = articleAccess(c.user, Number(c.params[0]));
+  const { target, stage } = noteTarget(c, a, ax);
+  const field = String(c.body.field || '');
+  if (!NOTE_FIELDS.includes(field)) throw bad('Campo da ficha inválido.');
+  const text = String(c.body.text ?? '').replace(/\r\n?/g, '\n').trim();
+  if (text.length > 20000) throw bad('Texto longo demais (máx. 20000 caracteres).');
+  return tx(() => {
+    const old = db.prepare('SELECT text FROM article_fields WHERE article_id=? AND user_id=? AND stage=? AND field=?').get(a.id, target.id, stage, field);
+    const de = old ? old.text : '';
+    if (de !== text) {
+      if (!text) db.prepare('DELETE FROM article_fields WHERE article_id=? AND user_id=? AND stage=? AND field=?').run(a.id, target.id, stage, field);
+      else db.prepare(`INSERT INTO article_fields(article_id,user_id,stage,field,text,updated_at) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(article_id,user_id,stage,field) DO UPDATE SET text=excluded.text,updated_at=excluded.updated_at`).run(a.id, target.id, stage, field, text, now());
+      addLog({ actor: c.user.id, behalf: target.id !== c.user.id ? target.id : null, article: a.id, review: ax.r.id, action: 'ficha_campo',
+        detail: { etapa: stage, campo: field, de, para: text } });
+      if (text) ensureBib(ax.r.id, a.id);
+    }
+    const row = db.prepare(FIELD_SQL + ' WHERE f.article_id=? AND f.user_id=? AND f.stage=? AND f.field=?').get(a.id, target.id, stage, field);
+    return { changed: de !== text, field: row ? fieldView(row) : null };
   });
 });
 // Anotações de uma etapa. Na síntese: as de todas as etapas, só dos artigos que chegaram à síntese (como na tela).
@@ -1074,9 +1145,9 @@ route('GET', `/api/reviews/${ID}/export/anotacoes.csv`, { auth: true }, (c) => {
   const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
   const stage = stageFor(ax, c.query.get('stage'));
   const keys = citeKeys(ax.r.id);
-  const rows = stageNotes(ax.r.id, stage, 'a.id article_id,a.art_code,a.title,a.doi,u.name,n.stage,n.page,n.code,n.quote,n.note,n.created_at,n.edited_at');
+  const rows = stageNotes(ax.r.id, stage, 'a.id article_id,a.art_code,a.title,a.doi,u.name,n.stage,n.page,n.code,n.field,n.quote,n.note,n.created_at,n.edited_at');
   return { __raw: csv([['ART', 'Chave BibTeX', 'Título', 'DOI', 'Quem', 'Etapa', 'Página', 'Tipo', 'Critério', 'Trecho', 'Comentário', 'Citação', 'Criada em (UTC)', 'Editada em (UTC)'],
-    ...rows.map(r => [r.art_code, keys.get(r.article_id), r.title, r.doi, r.name, r.stage, r.page, r.code ? 'Motivo' : 'Comentário', r.code, r.quote, r.note, '[@' + keys.get(r.article_id) + ', p. ' + r.page + ']', r.created_at, r.edited_at || ''])]),
+    ...rows.map(r => [r.art_code, keys.get(r.article_id), r.title, r.doi, r.name, r.stage, r.page, r.field ? FIELD_LABEL[r.field] || r.field : r.code ? 'Motivo' : 'Comentário', r.code, r.quote, r.note, '[@' + keys.get(r.article_id) + ', p. ' + r.page + ']', r.created_at, r.edited_at || ''])]),
     type: 'text/csv; charset=utf-8', name: (stage >= SYNTH ? 'anotacoes-sintese-' : 'anotacoes-etapa' + stage + '-') + fileSafe(ax.r.name) + '.csv' };
 });
 
@@ -1097,7 +1168,7 @@ route('GET', `/api/reviews/${ID}/export/anotacoes.md`, { auth: true }, (c) => {
   for (const n of rows) {
     const k = keys.get(n.article_id);
     if (n.article_id !== cur) { cur = n.article_id; out.push('## ' + n.title + ' (' + n.art_code + ') [@' + k + ']', ''); }
-    const who = n.user + (n.code ? ' · motivo ' + n.code + ' ' + (crit.get(n.code) || '') : ' · comentário');
+    const who = n.user + (n.field ? ' · ' + (FIELD_LABEL[n.field] || n.field).toLowerCase() : n.code ? ' · motivo ' + n.code + ' ' + (crit.get(n.code) || '') : ' · comentário');
     if (n.quote) out.push('> "' + n.quote + '" [@' + k + ', p. ' + n.page + ']', '');
     else out.push('Página ' + n.page + ' [@' + k + ', p. ' + n.page + ']', '');
     if (n.note) out.push(n.note, '');
@@ -1141,6 +1212,7 @@ function synthData(ax) {
   return {
     review: ax.r.name, date: now().slice(0, 10), prisma: prismaCounts(rid),
     authors: membersOf(rid).filter(m => m.active && m.role !== 'viewer').map(m => m.name),
+    protocol: (protocolOf(rid) || {}).data || null,
     articles: arts.map(a => ({ id: a.id, key: keys.get(a.id), art: a.art_code, title: a.title, authorsShort: shortAuthors(a.authors), journal: a.journal, year: a.year,
       bib: articleBib(a, keys.get(a.id)), hasBib: !!a.bibtex, comments: com.get(a.id) || [], notes: notes.get(a.id) || [] })),
   };
@@ -1228,6 +1300,7 @@ route('POST', `/api/reviews/${ID}/stages`, { auth: true }, (c) => {
   const n = stageCount(r.id, next);
   if (!n) throw bad('Nenhum artigo foi selecionado para a próxima etapa.');
   return tx(() => {
+    snapRoles(r.id, r.stage);
     db.prepare('UPDATE reviews SET stage=?, published=0 WHERE id=?').run(next, r.id);
     addLog({ actor: c.user.id, review: r.id, action: 'etapa_iniciada', detail: { etapa: next, artigos: n } });
     if (next === SYNTH) for (const id of stageMembers(r.id, next)) ensureBib(r.id, id);
@@ -1241,10 +1314,13 @@ route('DELETE', `/api/reviews/${ID}/stages/${ID}`, { auth: true }, (c) => {
   if (stage !== r.stage || stage < 2) throw bad('Só dá para desfazer o início da etapa atual.');
   const used = db.prepare(`SELECT (SELECT COUNT(*) FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND d.stage=?) + (SELECT COUNT(*) FROM comments c JOIN articles a ON a.id=c.article_id WHERE a.review_id=? AND c.stage=?)
     + (SELECT COUNT(*) FROM annotations n JOIN articles a ON a.id=n.article_id WHERE a.review_id=? AND n.stage=?)
-    + (SELECT COUNT(*) FROM not_retrieved WHERE review_id=? AND stage=?) n`).get(r.id, stage, r.id, stage, r.id, stage, r.id, stage).n;
+    + (SELECT COUNT(*) FROM article_fields f JOIN articles a ON a.id=f.article_id WHERE a.review_id=? AND f.stage=?)
+    + (SELECT COUNT(*) FROM not_retrieved WHERE review_id=? AND stage=?) n`).get(r.id, stage, r.id, stage, r.id, stage, r.id, stage, r.id, stage).n;
   if (used) throw new HttpError(409, 'A etapa já tem decisões, comentários ou anotações; não dá mais para desfazer o início.');
   return tx(() => {
     db.prepare('UPDATE reviews SET stage=?, published=1 WHERE id=?').run(stage - 1, r.id);
+    // A etapa reaberta volta a usar os papéis de agora.
+    db.prepare('DELETE FROM stage_roles WHERE review_id=? AND stage=?').run(r.id, stage - 1);
     addLog({ actor: c.user.id, review: r.id, action: 'etapa_desfeita', detail: { etapa: stage } });
     return { stage: stage - 1 };
   });
@@ -1409,6 +1485,123 @@ route('PUT', `/api/reviews/${ID}/apikeys`, { auth: true }, (c) => {
   return { keys: apiKeys.status(ax.r.id) };
 });
 
+/* ----- IA: importação de protocolos (planejamento na criação; PROSPERO na configuração) ----- */
+db.exec(`CREATE TABLE IF NOT EXISTS review_protocol(
+  review_id INTEGER PRIMARY KEY REFERENCES reviews(id),
+  data TEXT NOT NULL,
+  file_name TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  usage TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(id)
+)`);
+const MAX_PROTOCOL = 32 * 1024 * 1024;
+function protocolPdf(body) {
+  const data = String(body.data || '');
+  if (!data) throw bad('Envie o PDF do protocolo.');
+  if (data.length > Math.ceil(MAX_PROTOCOL / 3) * 4 + 8) throw new HttpError(413, 'PDF maior que 32 MB.');
+  const buf = Buffer.from(data, 'base64');
+  if (!isPdf(buf)) throw bad('O arquivo não é um PDF.');
+  return buf;
+}
+function protocolOf(rid) {
+  const p = db.prepare('SELECT p.*,u.name AS updated_by_name FROM review_protocol p LEFT JOIN users u ON u.id=p.updated_by WHERE p.review_id=?').get(rid);
+  return p ? { data: JSON.parse(p.data), file_name: p.file_name, provider: p.provider, model: p.model, usage: JSON.parse(p.usage),
+    created_at: p.created_at, updated_at: p.updated_at, updated_by: p.updated_by_name } : null;
+}
+
+route('GET', '/api/ai/catalog', { auth: true }, () => ({ providers: ai.catalog() }));
+// Protocolo de planejamento na tela de nova revisão: a revisão ainda não existe, então a chave vem digitada,
+// de outra revisão que a pessoa administra ou do servidor. Nada é gravado: o resultado preenche o formulário.
+route('POST', '/api/ai/plan', { auth: true, body: 44 * 1024 * 1024 }, (c) => {
+  const { provider, model } = c.body;
+  if (!ai.modelOf(provider, model)) throw bad('Escolha o fornecedor e o modelo de IA.');
+  let key = typeof c.body.key === 'string' ? c.body.key.trim() : '';
+  const from = Number(c.body.keysFrom);
+  if (!key && from) { needAdmin(access(c.user, from)); key = apiKeys.keysFor(from)[provider] || ''; }
+  if (!key) key = ai.serverKey(provider);
+  if (!key) throw bad('Informe a chave de API de ' + ai.CATALOG[provider].name + '.');
+  const pdf = protocolPdf(c.body);
+  return { job: ai.startJob(c.user.id, () => ai.run('planejamento', { provider, model, key, pdf })) };
+});
+route('GET', '/api/ai/jobs/([a-z0-9-]{1,40})', { auth: true }, (c) => {
+  const j = ai.getJob(c.params[0], c.user.id);
+  if (!j) throw new HttpError(404, 'Tarefa não encontrada (o servidor pode ter reiniciado). Envie o PDF de novo.');
+  if (j.state === 'error') return { state: 'error', error: j.error };
+  return { state: j.state, seconds: Math.round((Date.now() - j.started) / 1000), result: j.state === 'done' ? j.result : undefined };
+});
+
+// Fornecedor, modelo e chave de IA da revisão.
+route('GET', `/api/reviews/${ID}/ai`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  return { ...apiKeys.aiStatus(ax.r.id), providers: ai.catalog() };
+});
+route('PUT', `/api/reviews/${ID}/ai`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  const { provider, model } = c.body;
+  if (!ai.modelOf(provider, model)) throw bad('Escolha o fornecedor e o modelo de IA.');
+  tx(() => {
+    if (typeof c.body.key === 'string' && c.body.key.trim()) {
+      try { apiKeys.save(ax.r.id, c.user.id, { [provider]: c.body.key }); } catch (e) { if (e.status === 400) throw bad(e.message); throw e; }
+      addLog({ actor: c.user.id, review: ax.r.id, action: 'chaves_api', detail: { gravadas: [provider], removidas: [] } });
+    }
+    if (c.body.removeKey === true) {
+      const r = apiKeys.save(ax.r.id, c.user.id, { [provider]: null });
+      if (r.removed.length) addLog({ actor: c.user.id, review: ax.r.id, action: 'chaves_api', detail: { gravadas: [], removidas: r.removed } });
+    }
+    apiKeys.setAi(ax.r.id, c.user.id, provider, model);
+    addLog({ actor: c.user.id, review: ax.r.id, action: 'ia_config', detail: { fornecedor: provider, modelo: model } });
+  });
+  return { ...apiKeys.aiStatus(ax.r.id), providers: ai.catalog() };
+});
+
+// Protocolo PROSPERO: vira a parte metodológica (no passado), editável, e vai para o kit LaTeX.
+route('GET', `/api/reviews/${ID}/protocol`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  return { protocol: protocolOf(ax.r.id), ai: apiKeys.aiConfig(ax.r.id) };
+});
+route('POST', `/api/reviews/${ID}/protocol`, { auth: true, body: 44 * 1024 * 1024 }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  const cfg = apiKeys.aiConfig(ax.r.id);
+  if (!cfg || !ai.modelOf(cfg.provider, cfg.model)) throw bad('Escolha antes o fornecedor e o modelo de IA desta revisão.');
+  const key = apiKeys.keysFor(ax.r.id)[cfg.provider];
+  if (!key) throw bad('Cadastre a chave de API de ' + ai.CATALOG[cfg.provider].name + ' antes de enviar o protocolo.');
+  const pdf = protocolPdf(c.body), rid = ax.r.id, uid = c.user.id, fileName = String(c.body.name || 'protocolo.pdf').slice(0, 200);
+  return { job: ai.startJob(uid, async () => {
+    const r = await ai.run('prospero', { ...cfg, key, pdf });
+    tx(() => {
+      db.prepare(`INSERT INTO review_protocol(review_id,data,file_name,provider,model,usage,created_at,created_by,updated_at,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(review_id) DO UPDATE SET data=excluded.data,file_name=excluded.file_name,provider=excluded.provider,model=excluded.model,usage=excluded.usage,
+        created_at=excluded.created_at,created_by=excluded.created_by,updated_at=excluded.updated_at,updated_by=excluded.updated_by`)
+        .run(rid, JSON.stringify(r.data), fileName, cfg.provider, cfg.model, JSON.stringify(r.usage), now(), uid, now(), uid);
+      addLog({ actor: uid, review: rid, action: 'ia_protocolo', detail: { tipo: 'prospero', arquivo: fileName, fornecedor: cfg.provider, modelo: cfg.model,
+        tokens_entrada: r.usage.input, tokens_saida: r.usage.output, custo_usd: r.usage.usd, segundos: r.usage.seconds, notas: r.data.notes.length } });
+    });
+    return { protocol: protocolOf(rid) };
+  }) };
+});
+route('PUT', `/api/reviews/${ID}/protocol`, { auth: true, body: 4 * 1024 * 1024 }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  if (!db.prepare('SELECT 1 FROM review_protocol WHERE review_id=?').get(ax.r.id)) throw new HttpError(404, 'Esta revisão ainda não tem protocolo importado.');
+  if (!c.body.data || typeof c.body.data !== 'object') throw bad('Envie o protocolo.');
+  const data = ai.cleanProspero(c.body.data);
+  tx(() => {
+    db.prepare('UPDATE review_protocol SET data=?,updated_at=?,updated_by=? WHERE review_id=?').run(JSON.stringify(data), now(), c.user.id, ax.r.id);
+    addLog({ actor: c.user.id, review: ax.r.id, action: 'protocolo_editado', detail: { notas_pendentes: data.notes.length } });
+  });
+  return { protocol: protocolOf(ax.r.id) };
+});
+route('DELETE', `/api/reviews/${ID}/protocol`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  tx(() => {
+    if (db.prepare('DELETE FROM review_protocol WHERE review_id=?').run(ax.r.id).changes) addLog({ actor: c.user.id, review: ax.r.id, action: 'protocolo_removido' });
+  });
+  return { ok: true };
+});
+
 route('GET', `/api/reviews/${ID}/imports`, { auth: true }, (c) => {
   const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
   return { imports: db.prepare('SELECT i.id,i.files,i.entries,i.added,i.skipped,i.ts,u.name AS user FROM imports i LEFT JOIN users u ON u.id=i.user_id WHERE i.review_id=? ORDER BY i.id DESC').all(ax.r.id).map(r => ({ ...r, files: JSON.parse(r.files) })) };
@@ -1468,8 +1661,7 @@ route('GET', `/api/reviews/${ID}/export/decisoes.csv`, { auth: true }, (c) => {
   const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
   const rid = ax.r.id, stage = stageFor(ax, c.query.get('stage')), members = stageMembers(rid, stage);
   if (stage >= SYNTH) throw new HttpError(409, 'Na síntese não há decisões: baixe as das etapas anteriores.');
-  const users = screeners(rid);
-  const primaries = users.filter(u => !u.tiebreaker).map(u => u.id), tbs = users.filter(u => u.tiebreaker).map(u => u.id);
+  const { users, primaries, tbs, tiebreak } = rolesOf(rid, stage);
   const arts = db.prepare('SELECT * FROM articles WHERE review_id=? AND dup_of IS NULL ORDER BY id').all(rid).filter(a => !members || members.has(a.id));
   const by = new Map();
   for (const d of db.prepare('SELECT d.* FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND d.stage=?').all(rid, stage)) { if (!by.has(d.article_id)) by.set(d.article_id, {}); by.get(d.article_id)[d.user_id] = d; }
@@ -1484,7 +1676,7 @@ route('GET', `/api/reviews/${ID}/export/decisoes.csv`, { auth: true }, (c) => {
   const rows = [head];
   for (const a of arts) {
     const m = by.get(a.id) || {};
-    const st = nr.has(a.id) ? 'nao_obtido' : computeStatus(Object.fromEntries(Object.entries(m).filter(([k]) => users.some(u => u.id === Number(k))).map(([k, v]) => [k, v.dec])), primaries, tbs).status;
+    const st = nr.has(a.id) ? 'nao_obtido' : computeStatus(Object.fromEntries(Object.entries(m).filter(([k]) => users.some(u => u.id === Number(k))).map(([k, v]) => [k, v.dec])), primaries, tbs, tiebreak).status;
     const r = [a.art_code, a.rayyan_id, a.bibkey, a.title, a.authors, a.year, a.journal, a.doi, st];
     for (const u of users) { const d = m[u.id]; r.push(d ? { I: 'Incluir', E: 'Excluir', M: 'Talvez' }[d.dec] : '', d ? JSON.parse(d.codes).join('; ') : ''); }
     r.push(nComments.get(a.id) || 0);

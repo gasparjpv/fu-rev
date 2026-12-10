@@ -3,6 +3,28 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.4.0] — 2026-12-10
+
+- **Protocolos com IA** (Anthropic, OpenAI ou Google, com o modelo escolhido junto com a chave; a tela mostra
+  preço, custo e tempo de cada modelo, medidos ou estimados).
+  - Na criação da revisão, o PDF do protocolo de planejamento preenche nome, descrição e critérios.
+  - Em Configuração → Protocolo e IA, o PDF do protocolo PROSPERO vira a parte metodológica (itens de Métodos
+    do PRISMA 2020, no passado), editável, com pontos para os autores e sugestões que podem ser aplicadas.
+  - Kit LaTeX: `gerado/metodos.tex` e autores do protocolo (afiliação e ORCID) no bloco de autoria de cada modelo.
+  - Log com modelo, tokens, custo e tempo de cada leitura. Novas variáveis opcionais:
+    `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`.
+- **Texto completo sem desempate:** na Etapa 2 todos os que fazem triagem leem e decidem, inclusive quem desempatou
+  a Etapa 1. Divergência vira "Divergente (decidir em colegiado)", não impede publicar e é decidida depois, com os talvez.
+  Quem triou cada etapa e com que papel fica guardado ao iniciar a seguinte (revisões que já estavam na Etapa 2 guardam
+  os papéis de agora para a Etapa 1): mudar o papel depois não altera o resultado já fechado.
+- **Leitor de PDF:** a decisão é só Incluir, Excluir ou Talvez, sem motivo.
+- **Ficha de leitura** no leitor de PDF: nome do paper, autores e ID LaTeX preenchidos do artigo, e os campos Objetivo,
+  Contribuições, Dataset, Metodologia, Resultados, Achados principais, Discussão e Limitações. Cada campo recebe texto
+  escrito ou trechos marcados no PDF (a anotação escolhe o campo); cada pessoa tem a sua ficha, com a mesma visibilidade
+  das anotações, e tudo vai para o log.
+- `scripts/prod-snapshot.sh` e `scripts/prod-compare.mjs`: cópia só de leitura dos dados de produção e comparação
+  da versão em produção com a nova sobre essa cópia (situações, CSV de decisões e dados existentes), antes de cada deploy.
+
 ## [1.3.0] — 2026-12-09
 
 - Aba **Etapas** (admin): a publicação e as etapas saíram da Configuração e viraram um fluxo passo a passo

@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "description", "criteria"],
+  "properties": {
+    "title": { "type": "string" },
+    "description": { "type": "string" },
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "short", "full"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["I", "E"] },
+          "short": { "type": "string" },
+          "full": { "type": "string" }
+        }
+      }
+    }
+  }
+}

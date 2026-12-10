@@ -25,24 +25,28 @@ const STATUS = {
   incluido_consenso: 'Incluído (consenso)', excluido_consenso: 'Excluído (consenso)', duvida_consenso: 'Em dúvida (consenso)',
   incluido_desempate: 'Incluído (desempate)', excluido_desempate: 'Excluído (desempate)', talvez_desempate: 'Talvez (desempate)',
   aguardando_desempate: 'Aguardando desempate', aguardando_revisor: 'Aguardando outro revisor', pendente: 'Sem decisões',
-  nao_obtido: 'Texto completo não obtido',
+  divergente: 'Divergente (decidir em colegiado)', nao_obtido: 'Texto completo não obtido',
 };
+// Ficha de leitura do texto completo (mesmas chaves do servidor).
+const NOTE_FIELDS = [['objetivo', 'Objetivo'], ['contribuicoes', 'Contribuições'], ['dataset', 'Dataset'], ['metodologia', 'Metodologia'],
+  ['resultados', 'Resultados'], ['achados', 'Achados principais'], ['discussao', 'Discussão'], ['limitacoes', 'Limitações']];
+const FIELD_LABEL = Object.fromEntries(NOTE_FIELDS);
 const ACTION = {
   decisao: 'Decisão', comentario_criado: 'Comentário', comentario_editado: 'Comentário editado', comentario_removido: 'Comentário removido',
   importacao: 'Importação (Rayyan)', importacao_bib: 'Importação BibTeX', duplicado_marcado: 'Marcado como duplicado', duplicado_desfeito: 'Duplicado restaurado',
   nao_duplicado: 'Não são duplicados', publicacao: 'Publicação', despublicacao: 'Despublicação', revisao_criada: 'Revisão criada', revisao_alterada: 'Revisão alterada',
-  criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI', chaves_api: 'Chaves de API alteradas',
+  criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI', chaves_api: 'Chaves de API alteradas', ia_config: 'Modelo de IA escolhido', ia_protocolo: 'Protocolo lido com IA', protocolo_editado: 'Protocolo editado', protocolo_removido: 'Protocolo removido',
   usuario_alterado: 'Conta alterada', senha_redefinida: 'Senha redefinida',
   etapa_iniciada: 'Etapa iniciada', etapa_desfeita: 'Início de etapa desfeito', etapa_escolha: 'Escolha para a próxima etapa',
   pdf_anexado: 'PDF anexado', pdf_removido: 'PDF removido', pdfs_buscados: 'PDFs buscados em acesso aberto',
   latex_exportado: 'Kit LaTeX exportado', texto_nao_obtido: 'Texto completo não obtido', texto_nao_obtido_desfeito: 'Texto não obtido desfeito (voltou à triagem)',
-  anotacao_criada: 'Anotação no PDF', anotacao_editada: 'Anotação editada', anotacao_removida: 'Anotação removida',
+  anotacao_criada: 'Anotação no PDF', anotacao_editada: 'Anotação editada', anotacao_removida: 'Anotação removida', ficha_campo: 'Ficha de leitura',
 };
 // Eventos de acesso (aba Acessos do log e página Contas).
 const ACCESS = { login: 'Entrou com a senha', acesso: 'Voltou ao sistema', logout: 'Saiu', login_falhou: 'Senha incorreta', senha_alterada: 'Criou ou trocou a senha', senha_redefinida: 'Senha redefinida' };
-const PUBLIC_ACTIONS = ['decisao', 'comentario_criado', 'comentario_editado', 'comentario_removido', 'importacao', 'anotacao_criada', 'anotacao_editada', 'anotacao_removida'];
+const PUBLIC_ACTIONS = ['decisao', 'comentario_criado', 'comentario_editado', 'comentario_removido', 'importacao', 'anotacao_criada', 'anotacao_editada', 'anotacao_removida', 'ficha_campo'];
 const PAGE = 30;
-const MAYBE = new Set(['duvida_consenso', 'talvez_desempate']);
+const MAYBE = new Set(['duvida_consenso', 'talvez_desempate', 'divergente']);
 const FILTERS = () => ({ q: '', mine: [], code: '', queue: false, status: '', reveal: false, next: '', pdf: '' });
 // Artigos que contam na triagem: os de texto completo não obtido saíram dela.
 const screened = () => S.articles.filter(a => !a.unavailable);
@@ -215,7 +219,7 @@ function decanterEl(title) {
   };
   return box;
 }
-const FINAL_LAYER = { incluido_consenso: 'I', incluido_desempate: 'I', excluido_consenso: 'E', excluido_desempate: 'E', duvida_consenso: 'M', talvez_desempate: 'M' };
+const FINAL_LAYER = { incluido_consenso: 'I', incluido_desempate: 'I', excluido_consenso: 'E', excluido_desempate: 'E', duvida_consenso: 'M', talvez_desempate: 'M', divergente: 'M' };
 function finalCounts(arts) {
   const c = { I: 0, M: 0, E: 0, U: 0 };
   arts.forEach(a => { c[FINAL_LAYER[a.status] || 'U']++; });
@@ -666,8 +670,14 @@ function viewNew(main) {
     try { ce.set((await api('/api/reviews/' + copy.value)).criteria); toast('Critérios copiados. Ajuste o que precisar.'); } catch (e) { toast(e.message, true); }
   });
   const kp = newKeysPanel();
+  const fromAi = (inp) => { inp.classList.add('ai'); inp.addEventListener('input', () => inp.classList.remove('ai'), { once: true }); };
+  const aip = newAiPanel({ keysFrom: () => kp.value().from, onPlan: (d) => {
+    if (d.title) { name.value = d.title; fromAi(name); }
+    if (d.description) { desc.value = d.description; fromAi(desc); }
+    if (d.criteria.length) { ce.set(d.criteria); ce.node.classList.add('ai'); }
+  } });
   const btn = el('button', { class: 'btn pri', type: 'button', onclick: async () => {
-    const k = kp.value();
+    const k = kp.value(), a = aip.value();
     if (!k.covered.length && !(await dialog('Criar sem chaves de API?', [
       el('p', null, 'Nenhuma chave foi informada e o servidor também não tem chaves configuradas.'),
       el('p', null, 'Os resumos que faltarem nos arquivos .bib ainda serão buscados pelo DOI, mas com os limites públicos de cada base, que são bem menores. Em revisões grandes, parte dos resumos pode não chegar e terá de ser buscada de novo depois.'),
@@ -675,13 +685,15 @@ function viewNew(main) {
       [{ label: 'Voltar e preencher', value: false }, { label: 'Criar sem chaves', value: true, cls: 'pri' }]))) { kp.focus(); return; }
     btn.disabled = true;
     try {
-      const r = await api('/api/reviews', { method: 'POST', body: { name: name.value, description: desc.value, screens: scr.checked, criteria: ce.get(), keys: k.keys, keysFrom: k.from || undefined } });
+      const r = await api('/api/reviews', { method: 'POST', body: { name: name.value, description: desc.value, screens: scr.checked, criteria: ce.get(),
+        keys: { ...k.keys, ...(a ? a.keys : {}) }, keysFrom: k.from || undefined, ai: a ? a.ai : undefined, protocolUsage: a && a.usage ? a.usage : undefined } });
       S.reviews = (await api('/api/reviews')).reviews;
       toast('Revisão criada.'); go('#/r/' + r.id + '/artigos');
     } catch (e) { toast(e.message, true); btn.disabled = false; }
   } }, 'Criar revisão');
   main.append(
     el('div', { class: 'pagehead' }, el('div', null, el('h2', null, 'Nova revisão'), el('p', null, 'Você fica como administrador desta revisão e pode incluir outras pessoas depois.'))),
+    aip.node,
     el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Sobre a revisão'),
       el('div', { class: 'stack-form' }, field('Nome', name), field('Descrição', desc, 'Opcional. Aparece na lista de revisões.'),
         el('label', { class: 'chk', for: 'nscr' }, scr, 'Também vou fazer a triagem (minhas decisões contam no consenso)'))),
@@ -736,6 +748,262 @@ function newKeysPanel() {
       return { keys, from, covered: [...covered] };
     },
   };
+}
+
+/* ---------- IA: escolha do modelo e importação de protocolos ---------- */
+const TIER = { economico: 'Econômico', intermediario: 'Intermediário', topo: 'Topo de linha' };
+const AI_NAMES = { anthropic: 'Anthropic (Claude)', openai: 'OpenAI (GPT)', google: 'Google (Gemini)' };
+const PROT_SECTIONS = [['rationale', 'Justificativa'], ['objectives', 'Objetivos'], ['eligibility', 'Critérios de elegibilidade'], ['information_sources', 'Fontes de informação'],
+  ['search_strategy', 'Estratégia de busca'], ['selection_process', 'Processo de seleção'], ['data_collection', 'Coleta de dados'], ['data_items', 'Itens de dados'],
+  ['outcomes', 'Desfechos'], ['risk_of_bias', 'Risco de viés dos estudos'], ['effect_measures', 'Medidas de efeito'], ['synthesis', 'Métodos de síntese'],
+  ['reporting_bias', 'Viés de relato'], ['certainty', 'Certeza da evidência'], ['registration', 'Registro e protocolo'], ['support', 'Financiamento'],
+  ['competing_interests', 'Conflitos de interesse'], ['other', 'Outras informações']];
+const usdFmt = (v) => 'US$ ' + Number(v).toLocaleString(LANG, { minimumFractionDigits: v < 0.1 ? 3 : 2, maximumFractionDigits: v < 0.1 ? 3 : 2 });
+const priceFmt = (v) => Number(v).toLocaleString(LANG, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const secsFmt = (s) => s < 90 ? t('{s} s', { s: Math.round(s) }) : t('{m} min', { m: (s / 60).toLocaleString(LANG, { maximumFractionDigits: 1 }) });
+const modelName = (providers, p, m) => { const P = providers.find(x => x.id === p); const M = P && P.models.find(x => x.id === m); return M ? M.name : m; };
+function aiTaskLine(label, x) {
+  return el('li', null, el('span', { class: 'tl' }, label),
+    x.tested ? el('span', null, usdFmt(x.usd), ' · ', secsFmt(x.s), x.notes ? t(' · {n} notas para os autores', { n: x.notes }) : '', ' ', el('span', { class: 'chip ok' }, 'medido'))
+      : el('span', null, t('≈ {v}', { v: usdFmt(x.usd) }), ' ', el('span', { class: 'chip' }, 'estimado, não testado')));
+}
+// Fornecedor, modelo (com custo e desempenho de cada um) e chave. opts: {providers, provider, model, keys: {p: {set, hint, server}}, onChange}
+let aiSeq = 0;
+function aiPicker(opts) {
+  const uid = ++aiSeq;
+  let provider = opts.provider && opts.providers.some(p => p.id === opts.provider) ? opts.provider : opts.providers[0].id;
+  const chosen = {}; if (opts.model) chosen[provider] = opts.model;
+  const keyIn = el('input', { type: 'password', id: 'aikey-' + uid, autocomplete: 'new-password', 'data-1p-ignore': '', 'data-lpignore': 'true', spellcheck: 'false', autocapitalize: 'none', maxlength: '200' });
+  keyIn.addEventListener('input', () => opts.onChange && opts.onChange());
+  const node = el('div', { class: 'aipick' });
+  const draw = () => {
+    const P = opts.providers.find(p => p.id === provider);
+    if (!P.models.some(m => m.id === chosen[provider])) chosen[provider] = P.models[0].id;
+    const ks = (opts.keys || {})[provider] || { server: P.server };
+    keyIn.placeholder = t(ks.set || ks.server ? 'Nova chave, para trocar' : 'Cole a chave aqui');
+    const prov = el('div', { class: 'seg', role: 'group', 'aria-label': 'Fornecedor de IA' }, opts.providers.map(p => el('button', { type: 'button', 'aria-pressed': String(p.id === provider),
+      onclick: () => { if (p.id === provider) return; provider = p.id; keyIn.value = ''; draw(); opts.onChange && opts.onChange(); } }, p.name)));
+    const cards = el('div', { class: 'aimodels', role: 'radiogroup', 'aria-label': 'Modelo' }, P.models.map(m => {
+      const id = 'aim-' + uid + '-' + m.id.replace(/[^a-z0-9]/gi, '');
+      const r = el('input', { type: 'radio', name: 'aim-' + uid, id, value: m.id }); r.checked = m.id === chosen[provider];
+      r.addEventListener('change', () => { chosen[provider] = m.id; draw(); opts.onChange && opts.onChange(); node.querySelector('#' + id).focus(); });
+      return el('label', { class: 'aimodel' + (r.checked ? ' on' : ''), for: id }, r,
+        el('span', { class: 'aimhead' }, el('b', null, m.name), el('span', { class: 'tier ' + m.tier }, TIER[m.tier])),
+        el('span', { class: 'meta' }, t('{a} / {b} US$ por milhão de tokens (entrada / saída)', { a: priceFmt(m.price[0]), b: priceFmt(m.price[1]) })),
+        el('ul', { class: 'aitasks' }, aiTaskLine('Planejamento', m.tasks.planejamento), aiTaskLine('PROSPERO', m.tasks.prospero)),
+        m.verdict ? el('span', { class: 'verdict' }, m.verdict) : null);
+    }));
+    const stat = ks.set ? t('Configurada: {h}.', { h: ks.hint }) : ks.server ? t('O servidor já tem uma; só preencha para usar outra.') : '';
+    put(node, prov,
+      el('p', { class: 'meta' }, 'Custo de uma leitura com os PDFs de exemplo do projeto (planejamento de 8 páginas; PROSPERO completo de 14). "Estimado" usa o preço oficial e o tamanho típico da resposta; o desempenho real só se conhece testando.'),
+      cards,
+      el('div', { class: 'fld' }, el('label', { for: keyIn.id }, t('Chave de API de {p}', { p: P.name })),
+        el('form', { class: 'keyform', autocomplete: 'off', onsubmit: (e) => e.preventDefault() }, keyIn),
+        el('small', null, stat ? stat + ' ' : '', el('a', { href: P.keyUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Onde obter a chave'), ' · ',
+          el('a', { href: P.pricing, target: '_blank', rel: 'noopener noreferrer' }, 'Preços oficiais'))));
+  };
+  draw();
+  return {
+    node,
+    value: () => ({ provider, model: chosen[provider], key: keyIn.value.trim() }),
+    hasKey: () => { const ks = (opts.keys || {})[provider] || {}; const P = opts.providers.find(p => p.id === provider); return !!keyIn.value.trim() || !!ks.set || !!ks.server || !!P.server; },
+    clearKey: () => { keyIn.value = ''; },
+  };
+}
+// Envia o PDF e acompanha a leitura (o servidor responde na hora com o número da tarefa; a IA leva de segundos a minutos).
+async function runAiJob(path, body, onTick) {
+  const { job } = await api(path, { method: 'POST', body });
+  for (;;) {
+    await new Promise(r => setTimeout(r, 2000));
+    const j = await api('/api/ai/jobs/' + job);
+    if (j.state === 'error') throw new Error(t(j.error));
+    if (j.state === 'done') return j.result;
+    if (onTick) onTick(j.seconds);
+  }
+}
+const MAX_PROTOCOL_MB = 32;
+function pickPdf(onFile) {
+  const inp = el('input', { type: 'file', accept: 'application/pdf,.pdf', class: 'sr' });
+  inp.addEventListener('change', () => { const f = inp.files[0]; inp.value = ''; if (!f) return; if (f.size > MAX_PROTOCOL_MB * 1048576) { toast(t('PDF maior que {n} MB.', { n: MAX_PROTOCOL_MB }), true); return; } onFile(f); });
+  return inp;
+}
+
+// Tela de nova revisão: protocolo de planejamento preenche nome, descrição e critérios; a IA escolhida fica guardada na revisão.
+function newAiPanel({ onPlan, keysFrom }) {
+  const node = el('div', { class: 'panel' });
+  let picker = null, touched = false, usage = null;
+  const status = el('div', { class: 'aistatus', role: 'status' });
+  const btn = el('button', { class: 'btn', type: 'button' }, 'Ler protocolo de planejamento (PDF)');
+  const file = pickPdf(async (f) => {
+    const v = picker.value();
+    if (!picker.hasKey()) { toast(t('Informe a chave de API de {p}.', { p: AI_NAMES[v.provider] }), true); return; }
+    btn.disabled = true; touched = true;
+    put(status, el('p', { class: 'meta' }, t('Lendo {f}…', { f: f.name })));
+    try {
+      const r = await runAiJob('/api/ai/plan', { name: f.name, data: await fileB64(f), provider: v.provider, model: v.model, key: v.key || undefined, keysFrom: keysFrom() || undefined },
+        (s) => put(status, el('p', { class: 'meta' }, t('Lendo {f}… {s} s', { f: f.name, s }))));
+      usage = r.usage; onPlan(r.data);
+      const nI = r.data.criteria.filter(c => c.kind === 'I').length, nE = r.data.criteria.length - nI;
+      put(status, el('p', { class: 'okmsg' }, t('Lido em {s} por {m}, custo {u}. {i} critérios de inclusão e {e} de exclusão. Confira tudo antes de criar: a faixa azul marca o que veio da IA.',
+        { s: secsFmt(r.usage.seconds), m: modelName(providers, r.usage.provider, r.usage.model), u: usdFmt(r.usage.usd), i: nI, e: nE })));
+    } catch (e) { put(status, el('p', { class: 'err' }, e.message)); }
+    btn.disabled = false;
+  });
+  btn.addEventListener('click', () => file.click());
+  let providers = [];
+  api('/api/ai/catalog').then(r => {
+    providers = r.providers;
+    picker = aiPicker({ providers, onChange: () => { touched = true; } });
+    put(node, el('h2', { class: 'sec' }, 'Protocolo com IA'),
+      el('p', null, 'Opcional. Envie o PDF do protocolo de planejamento (por exemplo, a exportação do Parsifal) e a IA preenche o nome, a descrição e os critérios abaixo, copiando o texto do documento. O modelo e a chave escolhidos aqui ficam guardados na revisão e servem depois para ler o protocolo PROSPERO, em Configuração.'),
+      picker.node, el('div', { class: 'row' }, btn, file), status);
+  }).catch(e => put(node, el('h2', { class: 'sec' }, 'Protocolo com IA'), el('p', { class: 'err' }, e.message)));
+  put(node, el('h2', { class: 'sec' }, 'Protocolo com IA'), el('p', { class: 'meta' }, 'Carregando…'));
+  return {
+    node,
+    // Só grava a IA na revisão se a pessoa mexeu no painel (escolheu, colou a chave ou leu um protocolo).
+    value: () => {
+      if (!picker || !(touched || picker.value().key)) return null;
+      const v = picker.value();
+      return { ai: { provider: v.provider, model: v.model }, keys: v.key ? { [v.provider]: v.key } : {}, usage };
+    },
+  };
+}
+
+// Configuração → Protocolo e IA.
+async function drawAi(box) {
+  let st, pr;
+  try { [st, pr] = await Promise.all([api(R('/ai')), api(R('/protocol'))]); }
+  catch (e) { put(box, el('h2', { class: 'sec' }, 'Protocolo e IA'), el('p', { class: 'err' }, e.message)); return; }
+  const keys = Object.fromEntries(st.keys.map(k => [k.provider, k]));
+  const picker = aiPicker({ providers: st.providers, provider: st.config && st.config.provider, model: st.config && st.config.model, keys });
+  const saveAi = async (body, msg) => {
+    try { await api(R('/ai'), { method: 'PUT', body }); toast(msg); drawAi(box); } catch (e) { toast(e.message, true); }
+  };
+  const curKey = () => keys[picker.value().provider] || {};
+  const aiPart = el('div', null, el('h3', { class: 'sub' }, 'Modelo de IA'),
+    el('p', { class: 'meta' }, st.config ? t('Em uso: {m}, de {p}. Escolhido por {n} em {d}.', { m: modelName(st.providers, st.config.provider, st.config.model), p: AI_NAMES[st.config.provider], n: st.config.updated_by || '—', d: fmt(st.config.updated_at) })
+      : 'Nenhum modelo escolhido ainda.'),
+    picker.node,
+    el('div', { class: 'row' }, el('button', { class: 'btn pri', type: 'button', onclick: () => { const v = picker.value(); saveAi({ provider: v.provider, model: v.model, key: v.key || undefined }, v.key ? 'Chave e modelo salvos.' : 'Modelo salvo.'); } }, 'Salvar escolha'),
+      el('button', { class: 'btn quiet', type: 'button', onclick: async () => {
+        const v = picker.value();
+        if (!curKey().set) { toast('Esta revisão não tem chave guardada deste fornecedor.', true); return; }
+        if (await confirmDlg(t('Remover a chave de {p}', { p: AI_NAMES[v.provider] }), 'A chave é apagada do servidor. A leitura de protocolos passa a usar a chave do servidor, se houver.', 'Remover')) saveAi({ provider: v.provider, model: v.model, removeKey: true }, 'Chave removida.');
+      } }, 'Remover chave')));
+  put(box, el('h2', { class: 'sec' }, 'Protocolo e IA'),
+    el('p', null, 'O protocolo completo submetido ao PROSPERO vira a parte metodológica do artigo: a IA distribui o texto pelos itens de Métodos do PRISMA 2020, passa para o passado e aponta as frases que só fazem sentido no protocolo. Você revisa aqui, e o resultado vai para o kit LaTeX como gerado/metodos.tex, com os autores, ORCID e afiliações no bloco de autoria.'),
+    aiPart, el('h3', { class: 'sub' }, 'Protocolo PROSPERO'), protocolPart(box, pr.protocol, st));
+}
+
+function protocolPart(box, prot, st) {
+  const wrap = el('div', { class: 'protwrap' });
+  const status = el('div', { class: 'aistatus', role: 'status' });
+  const upBtn = el('button', { class: prot ? 'btn' : 'btn pri', type: 'button' }, prot ? 'Ler outro PDF' : 'Ler protocolo PROSPERO (PDF)');
+  const file = pickPdf(async (f) => {
+    if (!st.config) { toast('Escolha e salve o modelo de IA antes.', true); return; }
+    if (prot && !(await confirmDlg('Ler outro protocolo', 'O texto atual, com as suas edições, é substituído pelo novo.', 'Ler e substituir'))) return;
+    upBtn.disabled = true;
+    const m = modelName(st.providers, st.config.provider, st.config.model);
+    put(status, el('p', { class: 'meta' }, t('Lendo {f} com {m}… costuma levar de 1 a 2 minutos.', { f: f.name, m })));
+    try {
+      await runAiJob(R('/protocol'), { name: f.name, data: await fileB64(f) }, (s) => put(status, el('p', { class: 'meta' }, t('Lendo {f} com {m}… {s} s (costuma levar de 1 a 2 minutos).', { f: f.name, m, s }))));
+      toast('Protocolo lido.'); drawAi(box);
+    } catch (e) { put(status, el('p', { class: 'err' }, e.message)); upBtn.disabled = false; }
+  });
+  upBtn.addEventListener('click', () => file.click());
+  if (!prot) {
+    put(wrap, el('p', { class: 'meta' }, st.config ? 'Ainda não há protocolo. Envie o PDF completo do protocolo (o mesmo submetido ao PROSPERO).' : 'Escolha e salve o modelo de IA acima; depois envie o PDF completo do protocolo.'),
+      el('div', { class: 'row' }, upBtn, file), status);
+    return wrap;
+  }
+  const data = JSON.parse(JSON.stringify(prot.data));
+  let dirty = false;
+  const saveBtn = el('button', { class: 'btn pri', type: 'button', disabled: true }, 'Salvar protocolo');
+  const mark = () => { dirty = true; saveBtn.disabled = false; };
+  saveBtn.addEventListener('click', async () => {
+    try { await api(R('/protocol'), { method: 'PUT', body: { data } }); toast('Protocolo salvo.'); drawAi(box); } catch (e) { toast(e.message, true); }
+  });
+  const u = prot.usage || {};
+  const facts = el('p', { class: 'meta' }, t('{f}, lido por {m} em {s}, custo {c}. Última alteração: {n}, {d}.', {
+    f: prot.file_name, m: modelName(st.providers, prot.provider, prot.model), s: secsFmt(u.seconds || 0), c: usdFmt(u.usd || 0), n: prot.updated_by || '—', d: fmt(prot.updated_at) }));
+  const secBox = el('div', { class: 'protsecs' });
+  const drawSecs = () => put(secBox, PROT_SECTIONS.map(([k, title]) => sectionEditor(k, title, data.sections[k] || [], mark)));
+  // Notas: frases do protocolo que pedem decisão dos autores, com a sugestão da IA (editável).
+  const notesBox = el('div', { class: 'protnotes' });
+  const drawNotes = () => {
+    if (!data.notes.length) { put(notesBox, el('p', { class: 'meta' }, 'Nenhum ponto pendente.')); return; }
+    put(notesBox, el('p', { class: 'meta' }, 'Frases que só fazem sentido no protocolo. "Aplicar" troca o trecho pela sugestão; o que estiver entre colchetes os autores completam. As pendentes também vão como comentário no topo do metodos.tex.'),
+      data.notes.map((n, i) => {
+        const sug = el('textarea', { rows: '2', 'aria-label': 'Sugestão' }); sug.value = n.suggestion;
+        sug.addEventListener('input', () => { n.suggestion = sug.value; mark(); });
+        const sec = PROT_SECTIONS.find(s => s[0] === n.section);
+        return el('div', { class: 'protnote' },
+          el('div', { class: 'pnhead' }, el('b', null, sec ? sec[1] : n.section), el('span', { class: 'meta' }, n.reason)),
+          el('blockquote', null, n.excerpt), field('Sugestão', sug),
+          el('div', { class: 'row' },
+            el('button', { class: 'btn sm', type: 'button', onclick: () => {
+              if (!applyNote(data, n)) { toast('O trecho não foi encontrado no texto (talvez já editado). Edite a seção à mão.', true); return; }
+              data.notes.splice(i, 1); mark(); drawNotes(); drawSecs(); toast('Sugestão aplicada. Salve para gravar.');
+            } }, 'Aplicar sugestão'),
+            el('button', { class: 'btn quiet sm', type: 'button', onclick: () => { data.notes.splice(i, 1); mark(); drawNotes(); } }, 'Dispensar')));
+      }));
+  };
+  drawSecs(); drawNotes();
+  const delBtn = el('button', { class: 'btn quiet', type: 'button', onclick: async () => {
+    if (!(await confirmDlg('Remover protocolo', 'O texto importado e as suas edições são apagados. O kit LaTeX deixa de levar o metodos.tex.', 'Remover'))) return;
+    try { await api(R('/protocol'), { method: 'DELETE' }); toast('Protocolo removido.'); drawAi(box); } catch (e) { toast(e.message, true); }
+  } }, 'Remover protocolo');
+  const filled = PROT_SECTIONS.filter(([k]) => (data.sections[k] || []).length).length;
+  put(wrap, facts,
+    el('div', { class: 'protfacts' }, el('div', null, el('b', null, filled + '/' + PROT_SECTIONS.length), el('span', null, 'seções com texto')),
+      el('div', null, el('b', null, data.authors.length), el('span', null, 'autores')), el('div', null, el('b', null, data.references.length), el('span', null, 'referências')),
+      el('div', null, el('b', null, data.notes.length), el('span', null, 'pontos para os autores'))),
+    el('h4', { class: 'sub2' }, 'Pontos para os autores'), notesBox,
+    el('h4', { class: 'sub2' }, 'Autores (bloco de autoria do LaTeX)'),
+    data.authors.length ? el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Nome', 'Papel', 'ORCID', 'Afiliação'].map(h => el('th', null, h)))),
+      el('tbody', null, data.authors.map(a => el('tr', null, el('td', null, a.name), el('td', null, a.role), el('td', { class: 'nw' }, a.orcid), el('td', null, a.affiliation)))))) : el('p', { class: 'meta' }, 'O protocolo não traz tabela de autores; o LaTeX usa as pessoas da revisão.'),
+    el('h4', { class: 'sub2' }, 'Métodos, por item do PRISMA 2020'), secBox,
+    el('div', { class: 'row end protsave' }, delBtn, upBtn, file, saveBtn), status);
+  return wrap;
+}
+// Troca o trecho da nota pela sugestão, no primeiro parágrafo ou item de lista da seção que o contém.
+function applyNote(data, n) {
+  const norm = (s) => s.replace(/\s+/g, ' ').trim();
+  const ex = norm(n.excerpt);
+  for (const b of data.sections[n.section] || []) {
+    if (b.type === 'paragraph' && norm(b.text).includes(ex)) { b.text = norm(b.text).replace(ex, () => n.suggestion.trim()); return true; }
+    if (b.type === 'paragraph' && norm(b.label) === ex) { b.label = n.suggestion.trim(); return true; }
+    if (b.type === 'code' && norm(b.label) === ex) { b.label = n.suggestion.trim(); return true; }
+    if (b.type === 'list') { const i = b.entries.findIndex(e => norm(e).includes(ex)); if (i >= 0) { b.entries[i] = norm(b.entries[i]).replace(ex, () => n.suggestion.trim()); return true; } }
+  }
+  return false;
+}
+function sectionEditor(key, title, blocks, mark) {
+  const body = blocks.length ? blocks.map((b, i) => {
+    if (b.type === 'paragraph') {
+      const lab = el('input', { type: 'text', maxlength: '120', value: b.label, placeholder: 'Rótulo em negrito (opcional)', 'aria-label': 'Rótulo' });
+      lab.addEventListener('input', () => { b.label = lab.value; mark(); });
+      const tx = el('textarea', { rows: String(Math.min(10, Math.max(2, Math.ceil(b.text.length / 110)))), 'aria-label': t('Parágrafo {n}', { n: i + 1 }) }); tx.value = b.text;
+      tx.addEventListener('input', () => { b.text = tx.value; mark(); });
+      return el('div', { class: 'pblock' }, lab, tx);
+    }
+    if (b.type === 'list') {
+      const tx = el('textarea', { rows: String(Math.min(12, b.entries.length + 1)), 'aria-label': 'Lista, um item por linha' }); tx.value = b.entries.join('\n');
+      tx.addEventListener('input', () => { b.entries = tx.value.split('\n').map(s => s.trim()).filter(Boolean); mark(); });
+      return el('div', { class: 'pblock' }, el('span', { class: 'meta' }, b.ordered ? 'Lista numerada, um item por linha' : 'Lista, um item por linha'), tx);
+    }
+    if (b.type === 'code') {
+      const tx = el('textarea', { class: 'mono', rows: String(Math.min(14, b.text.split('\n').length + 1)), 'aria-label': t('String de busca: {b}', { b: b.label }), spellcheck: 'false' }); tx.value = b.text;
+      tx.addEventListener('input', () => { b.text = tx.value; mark(); });
+      return el('div', { class: 'pblock' }, el('span', { class: 'meta' }, t('String de busca: {b}', { b: b.label })), tx);
+    }
+    return el('div', { class: 'pblock' }, b.caption ? el('span', { class: 'meta' }, t('Tabela: {c}', { c: b.caption })) : el('span', { class: 'meta' }, 'Tabela'),
+      el('div', { class: 'tw' }, el('table', null, b.header.length ? el('thead', null, el('tr', null, b.header.map(h => el('th', null, h)))) : null,
+        el('tbody', null, b.rows.map(r => el('tr', null, r.map(c => el('td', null, c))))))),
+      el('small', { class: 'meta' }, 'Tabelas vão como estão; ajuste no LaTeX se precisar.'));
+  }) : [el('p', { class: 'meta' }, 'Sem trecho no protocolo. A IA não escreve nada que não esteja no documento.')];
+  return el('details', { class: 'protsec' + (blocks.length ? '' : ' empty') }, el('summary', null, title, el('span', { class: 'n' }, blocks.length)), el('div', { class: 'pbody' }, body));
 }
 
 /* ---------- triagem ---------- */
@@ -994,7 +1262,7 @@ function hl(text) {
 function buildCard(a) { const c = el('article', { class: 'card', id: 'a' + a.id }); fillCard(c, a); return c; }
 function refreshCard(a) { const c = document.getElementById('a' + a.id); if (c) fillCard(c, a); }
 
-const STATUS_DEC = { incluido_consenso: 'I', incluido_desempate: 'I', excluido_consenso: 'E', excluido_desempate: 'E', duvida_consenso: 'M', talvez_desempate: 'M' };
+const STATUS_DEC = { incluido_consenso: 'I', incluido_desempate: 'I', excluido_consenso: 'E', excluido_desempate: 'E', duvida_consenso: 'M', talvez_desempate: 'M', divergente: 'M' };
 function othersBox(a, exclude) {
   return el('div', { class: 'others' }, screenerList().filter(u => u.id !== exclude).map(u => {
     const o = (a.others || {})[u.id];
@@ -1066,7 +1334,9 @@ function fillCard(card, a) {
     S.rb.criteria.filter(c => c.kind === kind && (!ro || (m && m.codes.includes(c.id)))).map(c => el('button', { type: 'button', class: 'chip ' + kind, disabled: ro, title: c.id + ' · ' + (c.full || c.short), 'aria-pressed': String(!!m && m.codes.includes(c.id)), onclick: () => toggleCode(a, c.id) }, c.id + ' ' + c.short)));
   const parts = [head, meta, absEl, decbar];
   if (locked && !a.unavailable) parts.push(el('div', { class: 'meta lock' }, closed() ? 'Decisões travadas: esta etapa foi encerrada.' : me().canAdmin ? 'Decisões travadas: os resultados foram publicados. Para alterar, desfaça a publicação em Configuração.' : 'Decisões travadas: os resultados foram publicados.'));
-  if (ro) { if (m) ['I', 'E'].filter(k => m.codes.some(c => c[0] === k)).forEach(k => parts.push(chips(k, k === 'I' ? 'Inclusão' : 'Exclusão'))); }
+  // Na leitura do PDF basta a decisão (incluir, excluir ou talvez), sem motivo; os motivos ficam na lista da triagem.
+  if (inPdf) { if (!ro && !m) parts.push(el('div', { class: 'meta' }, 'Leia o texto completo e escolha incluir, excluir ou talvez. Não precisa de motivo.')); }
+  else if (ro) { if (m) ['I', 'E'].filter(k => m.codes.some(c => c[0] === k)).forEach(k => parts.push(chips(k, k === 'I' ? 'Inclusão' : 'Exclusão'))); }
   else if (!m) parts.push(el('div', { class: 'meta' }, 'Escolha uma decisão para marcar os motivos.'));
   else if (m.dec === 'M') parts.push(chips('I', 'Inclusão'), chips('E', 'Exclusão'));
   else {
@@ -1152,7 +1422,7 @@ function viewResumo(main) {
   const cnt = {}; S.articles.forEach(a => { cnt[a.status] = (cnt[a.status] || 0) + 1; });
   const sum = (...k) => k.reduce((s, x) => s + (cnt[x] || 0), 0);
   const kp = [[n, 'artigos'], [sum('incluido_consenso', 'incluido_desempate'), 'incluídos'], [sum('excluido_consenso', 'excluido_desempate'), 'excluídos'],
-    [sum('talvez_desempate', 'duvida_consenso'), 'em dúvida'], [sum('aguardando_desempate', 'aguardando_revisor', 'pendente'), 'pendentes']];
+    [sum('talvez_desempate', 'duvida_consenso', 'divergente'), 'em dúvida'], [sum('aguardando_desempate', 'aguardando_revisor', 'pendente'), 'pendentes']];
   if (cnt.nao_obtido) kp.push([cnt.nao_obtido, 'textos não obtidos']);
   const ov = decanterEl('Situação final dos artigos');
   ov.update('Com situação final', finalCounts(arts), n, false);
@@ -1192,7 +1462,8 @@ function describe(r) {
     case 'latex_exportado': return t('modelo {m}', { m: d.modelo }) + (d.destino === 'overleaf' ? ' → Overleaf' : ' (.zip)') + ' · ' + plural(d.artigos, 'artigo', 'artigos');
     case 'texto_nao_obtido': case 'texto_nao_obtido_desfeito': return stageLabel(d.etapa) + ': ' + d.motivo;
     case 'pdfs_buscados': return t('{a} de {b} encontrados', { a: d.encontrados, b: d.procurados }) + (d.fontes && Object.keys(d.fontes).length ? ' (' + Object.entries(d.fontes).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '') + (d.interrompida ? t('; interrompida') : '');
-    case 'anotacao_criada': case 'anotacao_removida': return t('p. {n}', { n: d.pagina }) + (d.criterio ? ' · ' + d.criterio : '') + (d.trecho ? ' · “' + d.trecho.slice(0, 160) + (d.trecho.length > 160 ? '…' : '') + '”' : '') + (d.nota ? ' · ' + d.nota : '');
+    case 'ficha_campo': return stageLabel(d.etapa) + ' · ' + t(FIELD_LABEL[d.campo] || d.campo) + ': ' + (d.para ? d.para.slice(0, 200) + (d.para.length > 200 ? '…' : '') : t('(apagado)'));
+    case 'anotacao_criada': case 'anotacao_removida': return t('p. {n}', { n: d.pagina }) + (d.campo ? ' · ' + t(FIELD_LABEL[d.campo] || d.campo) : '') + (d.criterio ? ' · ' + d.criterio : '') + (d.trecho ? ' · “' + d.trecho.slice(0, 160) + (d.trecho.length > 160 ? '…' : '') + '”' : '') + (d.nota ? ' · ' + d.nota : '');
     case 'anotacao_editada': return (d.nota_de !== d.nota_para ? (d.nota_de || '∅') + ' → ' + (d.nota_para || '∅') : '') + (d.criterio_de !== d.criterio_para ? (d.nota_de !== d.nota_para ? '; ' : '') + (d.criterio_de || '∅') + ' → ' + (d.criterio_para || '∅') : '');
     case 'etapa_escolha': return (d.entra ? t('Vai para a {etapa}', { etapa: stageLabel(d.etapa) }) : t('Não vai para a {etapa}', { etapa: stageLabel(d.etapa) })) + (d.para === null ? ' ' + t('(volta ao automático)') : ' ' + t('(escolha manual)'));
     case 'importacao':
@@ -1215,7 +1486,10 @@ function describe(r) {
     case 'membro_alterado': return d.usuario + ': ' + Object.entries(d.mudancas || {}).map(([k, v]) => k + ' ' + v.de + ' → ' + v.para).join('; ');
     case 'membro_removido': return d.usuario;
     case 'usuario_criado': return d.usuario + ' (' + d.nome + ')';
-    case 'chaves_api': return [['gravadas', 'Gravadas'], ['removidas', 'Removidas']].filter(([k]) => d[k] && d[k].length).map(([k, l]) => t(l) + ': ' + d[k].map(p => KEY_INFO[p] ? KEY_INFO[p].name : p).join(', ')).join('; ');
+    case 'chaves_api': return [['gravadas', 'Gravadas'], ['removidas', 'Removidas']].filter(([k]) => d[k] && d[k].length).map(([k, l]) => t(l) + ': ' + d[k].map(p => KEY_INFO[p] ? KEY_INFO[p].name : AI_NAMES[p] || p).join(', ')).join('; ');
+    case 'ia_config': return (AI_NAMES[d.fornecedor] || d.fornecedor) + ': ' + d.modelo;
+    case 'ia_protocolo': return t('{tipo}, {m}: {c}, {s} s', { tipo: d.tipo === 'prospero' ? 'PROSPERO' : t('planejamento'), m: d.modelo, c: usdFmt(d.custo_usd || 0), s: d.segundos }) + (d.notas ? t(', {n} pontos para os autores', { n: d.notas }) : '');
+    case 'protocolo_editado': return d.notas_pendentes ? t('{n} pontos pendentes', { n: d.notas_pendentes }) : '';
     case 'revisao_excluida': return d.nome + ': ' + t('{a} artigos, {b} decisões', { a: d.artigos, b: d.decisoes });
     case 'publicacao': return 'Decisões e comentários liberados para todos os revisores';
     case 'despublicacao': return 'Cada revisor volta a ver apenas o que escolheu';
@@ -1540,6 +1814,8 @@ function synthSteps() {
 function flowSteps(f) {
   const c = f.cur, pub = f.published, nx = stageLabel(f.stage + 1);
   const prim = c.people.filter(p => !p.tiebreaker), tbs = c.people.filter(p => p.tiebreaker);
+  // Texto completo: sem desempate; todos leem, e as divergências se decidem em colegiado com os talvez.
+  const full = f.stage >= 2;
   const triDone = pub || c.open === 0, tbDone = pub || (triDone && c.waitTb === 0), ready = triDone && tbDone;
   const steps = [];
   if (c.pdf) steps.push({ state: c.pdf.missing ? 'now' : 'done', title: 'Reunir os PDFs',
@@ -1547,12 +1823,12 @@ function flowSteps(f) {
       : t('Todos os {n} artigos da triagem têm PDF.', { n: c.total }),
     body: c.pdf.na ? el('p', { class: 'meta' }, t('{n} fora da triagem.', { n: plural(c.pdf.na, 'texto não obtido', 'textos não obtidos') })) : null,
     acts: [c.pdf.missing ? fbtn('Ver artigos sem PDF', () => goPending({ pdf: 'without' }), 'pri') : null] });
-  steps.push({ state: pub && c.open ? 'warn' : triDone ? 'done' : 'now', title: 'Triagem pelos revisores',
+  steps.push({ state: pub && c.open ? 'warn' : triDone ? 'done' : 'now', title: full ? 'Leitura do texto completo pelos revisores' : 'Triagem pelos revisores',
     text: c.open && pub ? t('{n} sem a decisão de todos quando os resultados foram publicados.', { n: plural(c.open, 'artigo ficou', 'artigos ficaram') })
       : c.open ? t('{n} ainda sem a decisão de todos os revisores.', { n: plural(c.open, 'artigo', 'artigos') }) : 'Todos os revisores decidiram todos os artigos.',
     body: prim.length ? el('ul', { class: 'fpeople' }, prim.map(p => el('li', null, el('span', null, p.name), el('span', { class: 'meta' }, t('{a} de {b}', { a: p.done, b: p.total })), trace(p.total ? p.done / p.total * 100 : 0, t('Progresso de {nome}', { nome: p.name }))))) : null,
     acts: [!triDone ? fbtn('Abrir a triagem', () => goPending({}), 'pri') : null] });
-  if (tbs.length || c.waitTb) {
+  if (!full && (tbs.length || c.waitTb)) {
     const who = tbs.map(p => p.name).join(', ');
     steps.push({ state: pub && c.waitTb ? 'warn' : tbDone ? 'done' : c.waitTb ? 'now' : 'next', title: 'Desempate',
       text: !tbs.length ? t('{n} com revisores divergentes, mas ninguém faz desempate. Marque um revisor de desempate em Configuração, em Pessoas.', { n: plural(c.waitTb, 'artigo', 'artigos') })
@@ -1565,12 +1841,13 @@ function flowSteps(f) {
   steps.push({ state: pub ? 'done' : ready ? 'now' : 'next', title: 'Publicar os resultados',
     text: pub ? 'Publicados: todos veem as decisões e os comentários de todos, e as decisões estão travadas.'
       : ready ? 'Tudo decidido. Ao publicar, cada revisor passa a ver as decisões e os comentários dos outros, e as decisões travam.'
+      : full ? 'Libera quando todos os revisores decidirem. Antes disso, cada revisor vê só as próprias decisões.'
       : 'Libera quando a triagem e os desempates terminarem. Antes disso, cada revisor vê só as próprias decisões.',
     acts: [pub ? fbtn('Desfazer publicação', () => setPublished(true), 'quiet') : fbtn(ready ? 'Publicar resultados' : 'Publicar mesmo assim', () => setPublished(false), ready ? 'pri' : 'quiet')] });
-  steps.push({ state: !pub ? 'next' : c.maybe ? 'now' : 'done', title: 'Decidir os talvez em colegiado',
-    text: !c.maybeAll ? (pub ? 'Nenhum artigo ficou em dúvida.' : 'Nenhum artigo em dúvida até agora.')
-      : !pub ? t('{n} até agora. Depois de publicar, decida em colegiado se cada um vai para a {etapa}.', { n: plural(c.maybeAll, 'artigo em dúvida', 'artigos em dúvida'), etapa: nx })
-      : c.maybe ? t('{n} decisão: no próprio artigo, envie ou não cada um para a {etapa}.', { n: plural(c.maybe, 'artigo em dúvida aguarda', 'artigos em dúvida aguardam'), etapa: nx })
+  steps.push({ state: !pub ? 'next' : c.maybe ? 'now' : 'done', title: full ? 'Decidir os talvez e as divergências em colegiado' : 'Decidir os talvez em colegiado',
+    text: !c.maybeAll ? (pub ? (full ? 'Nenhum artigo ficou em dúvida ou com divergência.' : 'Nenhum artigo ficou em dúvida.') : (full ? 'Nenhum artigo em dúvida ou com divergência até agora.' : 'Nenhum artigo em dúvida até agora.'))
+      : !pub ? t('{n} até agora. Depois de publicar, decida em colegiado se cada um vai para a {etapa}.', { n: full ? plural(c.maybeAll, 'artigo em dúvida ou com divergência', 'artigos em dúvida ou com divergência') : plural(c.maybeAll, 'artigo em dúvida', 'artigos em dúvida'), etapa: nx })
+      : c.maybe ? t('{n} decisão: no próprio artigo, envie ou não cada um para a {etapa}.', { n: full ? plural(c.maybe, 'artigo em dúvida ou com divergência aguarda', 'artigos em dúvida ou com divergência aguardam') : plural(c.maybe, 'artigo em dúvida aguarda', 'artigos em dúvida aguardam'), etapa: nx })
       : t('Os {n} em dúvida já foram decididos.', { n: c.maybeAll }),
     acts: [pub && c.maybe ? fbtn('Ver os em dúvida', () => goPending({ next: 'maybe' }), 'pri') : null] });
   steps.push({ state: pub && !c.maybe ? 'now' : 'next', title: t('Iniciar a {etapa}', { etapa: nx }),
@@ -1609,8 +1886,10 @@ async function viewConfig(main) {
     el('div', { class: 'row' }, csvBtns, el('a', { class: 'btn', href: R('/export/log.csv'), download: '' }, 'Baixar log da revisão (CSV)')),
     el('p', { class: 'meta' }, 'Uma linha por artigo, com a decisão e os códigos de cada revisor e a situação final.'));
   const keys = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Chaves de API para buscar resumos'), el('p', { class: 'meta' }, 'Carregando…'));
-  main.append(about, people, crit, keys, exp);
+  const aiBox = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Protocolo e IA'), el('p', { class: 'meta' }, 'Carregando…'));
+  main.append(about, people, crit, aiBox, keys, exp);
   drawPeople(people);
+  drawAi(aiBox);
   drawKeys(keys);
 }
 
@@ -1709,8 +1988,8 @@ async function drawPeople(box) {
     } catch (e) { toast(e.message, true); }
   } }, 'Adicionar');
   box.replaceChildren(el('h2', { class: 'sec' }, 'Pessoas'),
-    el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Nome', 'Papel', 'Desempate', 'Faz triagem', 'Decisões', 'Comentários', ''].map(h => el('th', null, h)))), el('tbody', null, rows))),
-    el('p', { class: 'meta' }, 'Administradores gerenciam a revisão e, se marcado, também fazem triagem. Revisores de desempate decidem só os conflitos. Visualizadores acompanham tudo sem alterar nada.'),
+    el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Nome', 'Papel', 'Desempate (etapa 1)', 'Faz triagem', 'Decisões', 'Comentários', ''].map(h => el('th', null, h)))), el('tbody', null, rows))),
+    el('p', { class: 'meta' }, 'Administradores gerenciam a revisão e, se marcado, também fazem triagem. Revisores de desempate decidem só os conflitos da etapa 1 (título e resumo); no texto completo, leem e decidem como os demais revisores, e o que fizeram na etapa 1 não muda. Visualizadores acompanham tudo sem alterar nada.'),
     el('h3', { class: 'sub' }, 'Adicionar pessoa'),
     el('div', { class: 'formgrid' }, field('Usuário', nu.username), field('Papel', nu.role), el('label', { class: 'chk', for: 'ntb' }, nu.tb, 'Desempate')),
     el('details', { class: 'leg' }, el('summary', null, 'A pessoa ainda não tem conta? Crie aqui'),
@@ -1939,7 +2218,7 @@ async function patchPdfs() {
 }
 
 /* ----- leitor (PDF.js) ----- */
-const RD = { gen: 0, doc: null, pdfjs: null, a: null, pages: [], io: null, zoom: 'fit', scale: 1, notes: [], pending: null, sel: null, flash: null };
+const RD = { gen: 0, doc: null, pdfjs: null, a: null, pages: [], io: null, zoom: 'fit', scale: 1, notes: [], fields: [], pending: null, sel: null, flash: null };
 let pdfjsP = null;
 function loadPdfjs() {
   if (!pdfjsP) {
@@ -1952,7 +2231,7 @@ function closePdf() {
   RD.gen++;
   if (RD.io) RD.io.disconnect();
   if (RD.doc) { try { RD.doc.destroy(); } catch { /* */ } }
-  Object.assign(RD, { doc: null, a: null, pages: [], io: null, notes: [], pending: null, sel: null, flash: null, pane: null });
+  Object.assign(RD, { doc: null, a: null, pages: [], io: null, notes: [], fields: [], pending: null, sel: null, flash: null, pane: null, fichaBox: null });
 }
 function viewPdf(main) {
   closePdf();
@@ -1976,8 +2255,11 @@ function viewPdf(main) {
   const card = buildCard(a);
   RD.notesBox = el('div', { class: 'ntlist' });
   RD.formBox = el('div');
+  RD.fichaBox = el('div', { class: 'ficha' });
   const side = el('aside', { class: 'pdfside', 'aria-label': 'Artigo e anotações' }, card,
-    el('section', { class: 'notesec' }, el('h2', { class: 'sec' }, 'Anotações'), RD.formBox, RD.notesBox,
+    el('section', { class: 'notesec' }, el('h2', { class: 'sec' }, 'Anotações'), RD.formBox,
+      el('h3', { class: 'sub' }, 'Ficha de leitura'), RD.fichaBox,
+      el('h3', { class: 'sub' }, 'Comentários'), RD.notesBox,
       viewing() ? null : el('div', { class: 'ntexp' }, el('span', { class: 'meta' }, 'Para o texto final (todos os artigos anotados):'),
         el('a', { class: 'btn sm quiet', href: R('/export/anotacoes.md?stage=' + S.stage), download: '' }, 'Anotações (.md)'),
         el('a', { class: 'btn sm quiet', href: R('/export/referencias.bib?stage=' + S.stage), download: '' }, 'Referências (.bib)'))));
@@ -2101,7 +2383,7 @@ function updPage() { if (RD.pageLbl && RD.pages.length) RD.pageLbl.textContent =
 function drawHl(p) {
   if (!p || !p.hl) return;
   const box = (r, cls) => { const d = el('div', { class: 'mk ' + cls }); Object.assign(d.style, { left: r[0] * 100 + '%', top: r[1] * 100 + '%', width: r[2] * 100 + '%', height: r[3] * 100 + '%' }); return d; };
-  put(p.hl, RD.notes.filter(n => n.page === p.num).flatMap(n => n.rects.map(r => box(r, (n.code ? n.code[0] : 'N') + (RD.flash === n.id ? ' flash' : '')))),
+  put(p.hl, RD.notes.filter(n => n.page === p.num).flatMap(n => n.rects.map(r => box(r, noteCls(n) + (RD.flash === n.id ? ' flash' : '')))),
     RD.pending && RD.pending.page === p.num ? RD.pending.rects.map(r => box(r, 'pend')) : null);
 }
 const redrawHl = () => RD.pages.forEach(drawHl);
@@ -2149,28 +2431,80 @@ async function loadNotes(a, gen) {
   try {
     const r = await api('/api/articles/' + a.id + '/annotations?' + q);
     if (gen !== RD.gen) return;
-    RD.notes = r.annotations; RD.key = r.citekey; a.notes = r.annotations.length;
+    RD.notes = r.annotations; RD.fields = r.fields || []; RD.key = r.citekey; a.notes = r.annotations.length;
     renderNotes(); redrawHl();
   } catch (e) { if (gen === RD.gen) put(RD.notesBox, el('p', { class: 'err' }, e.message)); }
 }
+const noteCls = (n) => n.field ? 'F' : n.code ? n.code[0] : 'N';
+const notePos = (x, z) => x.page - z.page || (x.rects[0] || [0, 0])[1] - (z.rects[0] || [0, 0])[1] || x.id - z.id;
 function renderNotes() {
+  renderFicha();
   const box = RD.notesBox; if (!box) return;
-  const y = (n) => (n.rects[0] || [0, 0])[1];
-  const list = [...RD.notes].sort((x, z) => x.page - z.page || y(x) - y(z) || x.id - z.id);
+  const list = RD.notes.filter(n => !n.field).sort(notePos);
   if (!list.length) {
-    put(box, el('p', { class: 'meta' }, !RD.a.pdf ? 'Nenhuma anotação.' : canNote() ? 'Selecione um trecho no PDF para anotar, ou use "Nota nesta página".' : 'Nenhuma anotação nesta etapa.'));
+    put(box, el('p', { class: 'meta' }, !RD.a.pdf ? 'Nenhum comentário.' : canNote() ? 'Selecione um trecho no PDF e escolha o campo da ficha, ou guarde como comentário. Sem trecho, use "Nota nesta página".' : 'Nenhum comentário nesta etapa.'));
     return;
   }
   put(box, list.map(noteEl));
+}
+// Ficha de leitura: nome, autores e ID LaTeX vêm do artigo; cada campo tem o texto escrito por quem lê
+// e os trechos marcados no PDF para ele. Quem vê tudo (admin, resultados publicados) vê também a ficha dos outros.
+function renderFicha() {
+  const box = RD.fichaBox, a = RD.a; if (!box || !a) return;
+  const edit = canNote();
+  const copyKey = async () => { try { await navigator.clipboard.writeText(RD.key); toast('ID LaTeX copiado.'); } catch { toast('Não foi possível copiar.', true); } };
+  const meta = (label, value, extra) => el('div', { class: 'fmeta' }, el('span', { class: 'fl' }, label), el('div', { class: 'fval' }, value || '—', extra || null));
+  put(box,
+    el('div', { class: 'fmetas' },
+      meta('Nome do paper', a.title),
+      meta('Autores', a.authors),
+      meta('ID LaTeX', RD.key ? el('code', null, RD.key) : '', RD.key ? el('button', { class: 'link sm', type: 'button', onclick: copyKey }, 'Copiar') : null)),
+    NOTE_FIELDS.map(([k, label]) => fieldBlock(k, label, edit)));
+}
+const isMine = (f) => f.user_id === S.targetId && f.stage === S.stage;
+function fieldBlock(k, label, edit) {
+  const mine = RD.fields.find(f => f.field === k && isMine(f));
+  const others = RD.fields.filter(f => f.field === k && !isMine(f));
+  const notes = RD.notes.filter(n => n.field === k).sort(notePos);
+  let body;
+  if (edit) {
+    body = el('textarea', { class: 'ftxt', maxlength: '20000', rows: '2', 'aria-label': label, placeholder: 'Escreva aqui ou marque um trecho no PDF…' });
+    body.value = mine ? mine.text : '';
+    body.addEventListener('change', () => saveField(k, body.value));
+  } else body = mine ? el('div', { class: 'txt' }, mine.text) : null;
+  return el('div', { class: 'ffld' },
+    el('div', { class: 'fhd' }, el('h4', null, label), notes.length ? el('span', { class: 'meta' }, plural(notes.length, 'trecho', 'trechos')) : null),
+    body,
+    others.map(f => el('div', { class: 'foth' }, el('div', { class: 'who' }, el('b', null, f.user), f.stage !== S.stage ? ' · ' + stageLabel(f.stage) : '', ' · ', el('time', null, fmt(f.updated_at))), el('div', { class: 'txt' }, f.text))),
+    notes.length ? el('div', { class: 'ntlist' }, notes.map(noteEl)) : null,
+    !body && !others.length && !notes.length ? el('p', { class: 'meta' }, 'Nada anotado.') : null);
+}
+// Grava o texto de um campo da ficha ao sair dele (vazio apaga). A tela muda na hora; se falhar, volta.
+async function saveField(k, text) {
+  const a = RD.a, v = text.trim();
+  const prev = RD.fields.find(f => f.field === k && isMine(f)) || null;
+  if ((prev ? prev.text : '') === v) return;
+  const rest = RD.fields.filter(f => !(f.field === k && isMine(f)));
+  RD.fields = v ? [...rest, { ...(prev || { user_id: S.targetId, user: userName(S.targetId), stage: S.stage, field: k }), text: v, updated_at: new Date().toISOString() }] : rest;
+  try {
+    const r = await api('/api/articles/' + a.id + '/fields', { method: 'PUT', body: { field: k, text: v, stage: S.stage, as: acting() ? S.targetId : undefined } });
+    if (RD.a !== a) return;
+    RD.fields = [...RD.fields.filter(f => !(f.field === k && isMine(f))), ...(r.field ? [r.field] : [])];
+    if (r.changed) toast(t('{campo}: salvo.', { campo: t(FIELD_LABEL[k]) }));
+  } catch (e) {
+    if (RD.a === a) { RD.fields = prev ? [...rest, prev] : rest; renderFicha(); }
+    toast(e.message, true);
+  }
 }
 function noteEl(n) {
   const crit = n.code ? S.rb.criteria.find(c => c.id === n.code) : null;
   const own = !viewing() && !closed() && me().role !== 'viewer' && (n.user_id === S.user.id || me().canAdmin) && (n.stage == null || n.stage === curStage());
   const jump = () => jumpTo(n);
-  return el('div', { class: 'nt ' + (n.code ? n.code[0] : 'N') },
+  return el('div', { class: 'nt ' + noteCls(n) },
     el('div', { class: 'nh' },
       el('button', { class: 'pgn', type: 'button', title: t('Ir para a página {n}', { n: n.page }), onclick: jump }, t('p. {n}', { n: n.page })),
-      crit ? el('span', { class: 'ncrit ' + crit.kind, title: crit.full || crit.short }, crit.id + ' ' + crit.short) : el('span', { class: 'ncrit' }, 'Comentário'),
+      n.field ? el('span', { class: 'ncrit F' }, FIELD_LABEL[n.field] || n.field)
+        : crit ? el('span', { class: 'ncrit ' + crit.kind, title: crit.full || crit.short }, crit.id + ' ' + crit.short) : el('span', { class: 'ncrit' }, 'Comentário'),
       el('span', { class: 'who' }, el('b', null, n.user), ' ', el('time', null, fmt(n.created_at)), n.edited_at ? ' · ' + t('editado') : '', n.stage && n.stage !== S.stage ? ' · ' + stageLabel(n.stage) : '')),
     n.quote ? el('blockquote', { onclick: jump }, n.quote) : null,
     n.note ? el('div', { class: 'txt' }, n.note) : null,
@@ -2197,25 +2531,33 @@ function openNoteForm(init, ex) {
   if (!ex) { RD.pending = { page: init.page, rects: init.rects }; redrawHl(); getSelection().removeAllRanges(); if (RD.float) RD.float.hidden = true; }
   const ta = el('textarea', { maxlength: '4000', placeholder: init.quote ? 'Comentário (opcional)…' : 'Comentário…', 'aria-label': 'Comentário' });
   ta.value = ex ? ex.note : '';
-  // Tipo: comentário livre (para o texto final) ou motivo de inclusão/exclusão (com critério).
-  let kind = ex && ex.code ? 'motivo' : 'comentario';
+  // Destino do trecho: um campo da ficha de leitura ou um comentário solto. Anotações antigas com motivo
+  // (critério de inclusão/exclusão) continuam editáveis como estavam.
+  let kind = ex ? (ex.field || (ex.code ? 'motivo' : 'comentario')) : (RD.lastKind || 'comentario');
+  const kinds = [...NOTE_FIELDS, ['comentario', 'Comentário']];
+  if (ex && ex.code) kinds.push(['motivo', 'Motivo de inclusão/exclusão']);
   const code = el('select', { 'aria-label': 'Critério' }, el('option', { value: '' }, 'Escolha o critério…'), S.rb.criteria.map(c => el('option', { value: c.id, title: c.full }, c.id + ' · ' + c.short)));
   code.value = ex ? ex.code : '';
   const critBox = el('label', { class: 'fl' }, el('span', null, 'Critério'), code);
-  const kindSeg = el('div');
-  const drawKind = () => { put(kindSeg, seg([['comentario', 'Comentário'], ['motivo', 'Motivo de inclusão/exclusão']], () => kind, v => { kind = v; drawKind(); })); critBox.hidden = kind !== 'motivo'; };
+  const kindSeg = el('div', { class: 'fpick' });
+  const drawKind = () => {
+    put(kindSeg, el('span', { class: 'fl' }, 'Guardar em'), seg(kinds, () => kind, v => { kind = v; drawKind(); }));
+    critBox.hidden = kind !== 'motivo';
+    ta.placeholder = t(FIELD_LABEL[kind] ? (init.quote ? 'Nota (opcional)…' : 'Nota…') : init.quote ? 'Comentário (opcional)…' : 'Comentário…');
+  };
   drawKind();
   const save = el('button', { class: 'btn pri sm', type: 'button' }, ex ? 'Salvar' : 'Salvar anotação');
   const go = async () => {
     if (kind === 'motivo' && !code.value) { toast('Escolha o critério do motivo.', true); code.focus(); return; }
-    if (kind === 'comentario') code.value = '';
+    const field = FIELD_LABEL[kind] ? kind : '', codeV = kind === 'motivo' ? code.value : '';
     save.disabled = true;
     try {
       if (ex) {
-        const r = await api('/api/annotations/' + ex.id, { method: 'PUT', body: { note: ta.value, code: code.value } });
+        const r = await api('/api/annotations/' + ex.id, { method: 'PUT', body: { note: ta.value, code: codeV, field } });
         RD.notes = RD.notes.map(n => n.id === ex.id ? r.annotation : n); toast('Anotação atualizada.');
       } else {
-        const r = await api('/api/articles/' + RD.a.id + '/annotations', { method: 'POST', body: { page: init.page, quote: init.quote, rects: init.rects, note: ta.value, code: code.value, stage: S.stage, as: acting() ? S.targetId : undefined } });
+        RD.lastKind = kind;
+        const r = await api('/api/articles/' + RD.a.id + '/annotations', { method: 'POST', body: { page: init.page, quote: init.quote, rects: init.rects, note: ta.value, code: codeV, field, stage: S.stage, as: acting() ? S.targetId : undefined } });
         RD.notes.push(r.annotation); RD.a.notes = RD.notes.length; toast('Anotação salva.');
       }
       closeNoteForm(); renderNotes(); refreshCard(RD.a);

@@ -42,3 +42,27 @@ test('modelos: todos montam o kit com título, autores e o rascunho', () => {
   }
   assert.equal(buildKit('nada', d), null);
 });
+test('protocolo PROSPERO: metodos.tex por item do PRISMA e autores com afiliação e ORCID', () => {
+  const protocol = { authors: [{ name: 'Ana Silva', role: 'Guarantor', orcid: '0000-0002-1825-0097', affiliation: 'Universidade X, Brasil', email: '' }, { name: 'Bruno', role: 'Reviewer', orcid: '', affiliation: 'Universidade X, Brasil', email: '' }],
+    sections: { rationale: [{ type: 'paragraph', label: 'Rationale', text: 'Errors cost 5% & more.' }], outcomes: [{ type: 'table', caption: 'Error severity', header: ['Severity', 'Definition'], rows: [['Critical', 'Changes management']] }],
+      search_strategy: [{ type: 'code', label: 'PubMed', text: '"Stroke"[Mesh] AND CT[tiab]' }], data_items: [{ type: 'list', ordered: false, entries: ['Study: authors'] }], effect_measures: [] },
+    references: [], notes: [{ section: 'rationale', excerpt: 'x', reason: 'r', suggestion: 'see [Supplementary Material S1]' }] };
+  const d = { review: 'R', date: '2026-01-01', authors: ['Membro'], protocol, prisma: { identified: 1, duplicates: 0, screened: 1, excludedScreening: 0, sought: 1, notRetrieved: 0, assessed: 1, excludedFullText: 0, included: 1 }, articles: [] };
+  for (const t of templateList()) {
+    const k = buildKit(t.id, d), files = Object.fromEntries(k.files.map(f => [f.name, f.data]));
+    const main = files['main.tex'];
+    assert.ok(main.includes('Ana Silva') && !main.includes('Membro'), t.id + ': autores do protocolo');
+    assert.ok(main.includes('\\input{gerado/metodos}\n\\input{gerado/rascunho}'), t.id);
+    assert.ok(!main.includes('Instituição'), t.id + ': sem afiliação de exemplo');
+    if (t.id !== 'elsevier') assert.ok(main.includes('0000-0002-1825-0097'), t.id + ': ORCID');
+    assert.ok(files['gerado/preambulo.tex'].includes('\\usepackage{tabularx}'));
+  }
+  const m = buildKit('generico', d).files.find(f => f.name === 'gerado/metodos.tex').data;
+  assert.ok(m.includes('\\section{Introduction}') && m.includes('\\subsection{Rationale}') && m.includes('\\section{Methods}'));
+  assert.ok(m.includes('Errors cost 5\\% \\& more.') && !m.includes('\\textbf{Rationale.}'), 'escapa e não repete o rótulo igual ao título');
+  assert.ok(m.includes('\\begin{verbatim}\n"Stroke"[Mesh] AND CT[tiab]\n\\end{verbatim}'), 'string de busca sem escapar');
+  assert.ok(m.includes('\\textbf{Severity} & \\textbf{Definition}') && m.includes('Critical & Changes management \\\\'));
+  assert.ok(!m.includes('Effect measures'), 'seção vazia fica de fora');
+  assert.ok(m.includes('%    sugestão: see [Supplementary Material S1]'), 'pontos pendentes como comentário');
+  assert.ok(!buildKit('generico', { ...d, protocol: null }).files.some(f => f.name === 'gerado/metodos.tex'));
+});

@@ -1,0 +1,80 @@
+{
+  "$defs": {
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["blocks"],
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "label", "text", "ordered", "entries", "caption", "header", "rows"],
+            "properties": {
+              "type": { "type": "string", "enum": ["paragraph", "list", "table", "code"] },
+              "label": { "type": "string" },
+              "text": { "type": "string" },
+              "ordered": { "type": "boolean" },
+              "entries": { "type": "array", "items": { "type": "string" } },
+              "caption": { "type": "string" },
+              "header": { "type": "array", "items": { "type": "string" } },
+              "rows": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } }
+            }
+          }
+        }
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["authors", "sections", "references", "review_notes"],
+  "properties": {
+    "review_notes": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["section", "excerpt", "reason", "suggestion"],
+        "properties": {
+          "section": { "type": "string", "enum": ["rationale", "objectives", "eligibility", "information_sources", "search_strategy", "selection_process", "data_collection", "data_items", "outcomes", "risk_of_bias", "effect_measures", "synthesis", "reporting_bias", "certainty", "registration", "support", "competing_interests", "other"] },
+          "excerpt": { "type": "string" }, "reason": { "type": "string" }, "suggestion": { "type": "string" }
+        }
+      }
+    },
+    "authors": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "role", "orcid", "affiliation", "email"],
+        "properties": {
+          "name": { "type": "string" }, "role": { "type": "string" }, "orcid": { "type": "string" },
+          "affiliation": { "type": "string" }, "email": { "type": "string" }
+        }
+      }
+    },
+    "sections": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rationale", "objectives", "eligibility", "information_sources", "search_strategy", "selection_process", "data_collection", "data_items", "outcomes", "risk_of_bias", "effect_measures", "synthesis", "reporting_bias", "certainty", "registration", "support", "competing_interests", "other"],
+      "properties": {
+        "rationale": { "$ref": "#/$defs/section" },
+        "objectives": { "$ref": "#/$defs/section" },
+        "eligibility": { "$ref": "#/$defs/section" },
+        "information_sources": { "$ref": "#/$defs/section" },
+        "search_strategy": { "$ref": "#/$defs/section" },
+        "selection_process": { "$ref": "#/$defs/section" },
+        "data_collection": { "$ref": "#/$defs/section" },
+        "data_items": { "$ref": "#/$defs/section" },
+        "outcomes": { "$ref": "#/$defs/section" },
+        "risk_of_bias": { "$ref": "#/$defs/section" },
+        "effect_measures": { "$ref": "#/$defs/section" },
+        "synthesis": { "$ref": "#/$defs/section" },
+        "reporting_bias": { "$ref": "#/$defs/section" },
+        "certainty": { "$ref": "#/$defs/section" },
+        "registration": { "$ref": "#/$defs/section" },
+        "support": { "$ref": "#/$defs/section" },
+        "competing_interests": { "$ref": "#/$defs/section" },
+        "other": { "$ref": "#/$defs/section" }
+      }
+    },
+    "references": { "type": "array", "items": { "type": "string" } }
+  }
+}

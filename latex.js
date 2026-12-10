@@ -66,6 +66,24 @@ function templates() {
 }
 const templateList = () => templates().map(({ id, name, desc, cls, engine }) => ({ id, name, desc, cls, engine }));
 
+// Autores do protocolo PROSPERO (nome, afiliação, ORCID), no formato de cada modelo.
+const orcidOf = (a) => (/^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(a.orcid || '') ? a.orcid : '');
+const affsOf = (list) => [...new Set(list.map(a => a.affiliation).filter(Boolean))];
+function protocolAuthors(t, list) {
+  const affs = affsOf(list), n = (a) => affs.indexOf(a.affiliation) + 1;
+  if (t.id === 'elsevier') return list.map(a => '\\author' + (n(a) ? '[' + n(a) + ']' : '') + '{' + tex(a.name) + '}').join('\n') + '\n'
+    + affs.map((x, i) => '\\affiliation[' + (i + 1) + ']{organization={' + tex(x) + '}}').join('\n');
+  if (t.id === 'acm') return list.map(a => {
+    const parts = (a.affiliation || '').split(','), country = parts.length > 1 ? parts.pop().trim() : '';
+    return '\\author{' + tex(a.name) + '}' + (orcidOf(a) ? '\n\\orcid{' + orcidOf(a) + '}' : '')
+      + '\n\\affiliation{\\institution{' + tex(parts.join(',').trim() || 'Instituição') + '}\\country{' + tex(country || 'País') + '}}';
+  }).join('\n');
+  if (t.id === 'springer') return '\\author{' + list.map(a => tex(a.name) + (n(a) ? '\\inst{' + n(a) + '}' : '') + (orcidOf(a) ? '\\orcidID{' + orcidOf(a) + '}' : '')).join(' \\and ') + '}';
+  if (t.id === 'ieee') return '\\author{' + list.map(a => tex(a.name)).join(', ')
+    + '\\thanks{' + list.map(a => tex(a.name) + (a.affiliation ? ': ' + tex(a.affiliation) : '') + (orcidOf(a) ? ' (ORCID ' + orcidOf(a) + ')' : '')).join('. ') + '.}}';
+  return '\\author{' + list.map(a => tex(a.name) + (a.affiliation ? '\\\\{\\small ' + tex(a.affiliation) + '}' : '') + (orcidOf(a) ? '\\\\{\\small ORCID ' + orcidOf(a) + '}' : '')).join(' \\and ') + '}';
+}
+
 function authorBlock(t, names) {
   const list = names.length ? names : ['Autor'];
   if (t.authors.join) return t.authors.wrap.replace('%s', list.map(tex).join(t.authors.join));
@@ -85,7 +103,55 @@ function preamble(d) {
     '% Números do fluxograma PRISMA 2020, calculados pela triagem.',
     macro('Identificados', p.identified), macro('Duplicados', p.duplicates), macro('Triados', p.screened),
     macro('ExcluidosTriagem', p.excludedScreening), macro('Buscados', p.sought), macro('NaoObtidos', p.notRetrieved),
-    macro('Avaliados', p.assessed), macro('ExcluidosTexto', p.excludedFullText), macro('Incluidos', p.included), ''].join('\n');
+    macro('Avaliados', p.assessed), macro('ExcluidosTexto', p.excludedFullText), macro('Incluidos', p.included),
+    ...(d.protocol ? ['% Tabelas dos métodos (gerado/metodos.tex).', '\\usepackage{tabularx}', '\\usepackage{booktabs}'] : []), ''].join('\n');
+}
+
+// Métodos vindos do protocolo PROSPERO, um \\subsection por item do PRISMA 2020, em azul-claro como o rascunho.
+const PRISMA_GROUPS = [
+  ['Introduction', [['rationale', 'Rationale'], ['objectives', 'Objectives']]],
+  ['Methods', [['eligibility', 'Eligibility criteria'], ['information_sources', 'Information sources'], ['search_strategy', 'Search strategy'],
+    ['selection_process', 'Selection process'], ['data_collection', 'Data collection process'], ['data_items', 'Data items'],
+    ['outcomes', 'Outcomes'], ['risk_of_bias', 'Study risk of bias assessment'], ['effect_measures', 'Effect measures'],
+    ['synthesis', 'Synthesis methods'], ['reporting_bias', 'Reporting bias assessment'], ['certainty', 'Certainty assessment']]],
+  ['Other information', [['registration', 'Registration and protocol'], ['support', 'Support'], ['competing_interests', 'Competing interests'], ['other', 'Other']]],
+];
+// Rótulo igual ao título da subseção ("Rationale" em Rationale) não se repete.
+const sameAsTitle = (label, title) => !!label && title.toLowerCase().startsWith(label.toLowerCase().replace(/ of evidence$/, ''));
+function blockTex(b, title) {
+  if (b.type === 'paragraph') return (b.label && !sameAsTitle(b.label, title) ? '\\textbf{' + tex(b.label) + '.} ' : '') + texPar(b.text) + '\\par';
+  if (b.type === 'list') {
+    const env = b.ordered ? 'enumerate' : 'itemize';
+    return '\\begin{' + env + '}\n' + b.entries.map(e => '\\item ' + tex(e)).join('\n') + '\n\\end{' + env + '}';
+  }
+  if (b.type === 'table') {
+    const cols = Math.max(b.header.length, ...b.rows.map(r => r.length), 1);
+    const spec = cols === 1 ? 'X' : 'l' + ' X'.repeat(cols - 1);
+    const line = (r) => Array.from({ length: cols }, (_, i) => tex(r[i] || '')).join(' & ') + ' \\\\';
+    return '\\begin{center}\\footnotesize\n' + (b.caption ? '\\textbf{' + tex(b.caption) + '}\\par\\smallskip\n' : '')
+      + '\\begin{tabularx}{\\linewidth}{' + spec + '}\n\\toprule\n'
+      + (b.header.length ? Array.from({ length: cols }, (_, i) => '\\textbf{' + tex(b.header[i] || '') + '}').join(' & ') + ' \\\\\n\\midrule\n' : '')
+      + b.rows.map(line).join('\n') + '\n\\bottomrule\n\\end{tabularx}\n\\end{center}';
+  }
+  if (b.type === 'code') return '\\noindent\\textit{' + tex(b.label) + '}\n\\begin{verbatim}\n' + String(b.text).replace(/\\end\{verbatim\}/g, '\\end {verbatim}') + '\n\\end{verbatim}';
+  return '';
+}
+function methods(d) {
+  const p = d.protocol;
+  const out = ['% Gerado pela Triagem em ' + d.date + ' a partir do protocolo PROSPERO, já no passado. Bloco azul-claro: revise e leve cada parte',
+    '% para a seção correspondente do artigo; depois apague o \\input{gerado/metodos} do main.tex.', ''];
+  if (p.notes && p.notes.length) {
+    out.push('% Pontos que pedem a atenção dos autores (também listados em Configuração, Protocolo e IA):');
+    for (const n of p.notes) out.push('%  - ' + String(n.excerpt).replace(/\s+/g, ' ').slice(0, 300), '%    sugestão: ' + String(n.suggestion).replace(/\s+/g, ' ').slice(0, 300));
+    out.push('');
+  }
+  for (const [g, secs] of PRISMA_GROUPS) {
+    const filled = secs.filter(([k]) => p.sections[k] && p.sections[k].length);
+    if (!filled.length) continue;
+    out.push('\\section{' + g + '}', '');
+    for (const [k, title] of filled) out.push('\\subsection{' + title + '}', '\\begin{rascunho}', p.sections[k].map(b => blockTex(b, title)).join('\n\n'), '\\end{rascunho}', '');
+  }
+  return out.join('\n');
 }
 
 function draft(d) {
@@ -117,16 +183,21 @@ function draft(d) {
   return out.join('\n');
 }
 
-// d = { review, date, authors[], prisma{}, articles[{key, art, title, authorsShort, journal, year, bib, comments[], notes[]}] }
+// d = { review, date, authors[], protocol (PROSPERO importado, opcional), prisma{}, articles[{key, art, title, authorsShort, journal, year, bib, comments[], notes[]}] }
 function buildKit(templateId, d) {
   const t = templates().find(x => x.id === templateId);
   if (!t) return null;
-  const main = fs.readFileSync(path.join(TPL_DIR, t.id + '.tex'), 'utf8')
-    .replace('%%TITULO%%', () => tex(d.review)).replace('%%AUTORES%%', () => authorBlock(t, d.authors));
+  const pa = d.protocol && d.protocol.authors && d.protocol.authors.length ? d.protocol.authors : null;
+  let main = fs.readFileSync(path.join(TPL_DIR, t.id + '.tex'), 'utf8')
+    .replace('%%TITULO%%', () => tex(d.review)).replace('%%AUTORES%%', () => (pa ? protocolAuthors(t, pa) : authorBlock(t, d.authors)));
+  if (pa && t.id === 'springer' && affsOf(pa).length) main = main.replace('\\institute{Instituição, País}', () => '\\institute{' + affsOf(pa).map(tex).join(' \\and ') + '}');
+  if (pa && t.id === 'elsevier' && affsOf(pa).length) main = main.replace('\\affiliation{organization={Instituição},country={País}}\n', '');
+  if (d.protocol) main = main.replace('\\input{gerado/rascunho}', '% Métodos vindos do protocolo PROSPERO (bloco azul-claro). Apague esta linha quando o texto estiver nas seções acima.\n\\input{gerado/metodos}\n\\input{gerado/rascunho}');
   const bib = '% Referências dos estudos incluídos na revisão "' + String(d.review).replace(/[\r\n]+/g, ' ') + '" (gerado pela Triagem em ' + d.date + ').\n\n'
     + d.articles.map(a => keepCase(bibAscii(a.bib))).join('\n\n') + '\n';
   const files = [{ name: 'main.tex', data: main }, { name: 'referencias.bib', data: bib },
     { name: 'gerado/preambulo.tex', data: preamble(d) }, { name: 'gerado/rascunho.tex', data: draft(d) }];
+  if (d.protocol) files.push({ name: 'gerado/metodos.tex', data: methods(d) });
   return { template: t, files, zip: zip(files) };
 }
 

@@ -418,6 +418,43 @@ test('nova revisão: chaves digitadas ou copiadas de outra revisão que a pessoa
   assert.equal((await j.req('DELETE', '/api/reviews/' + c.json.id, { confirm: 'Com chaves' })).status, 200);
 });
 
+test('IA: modelo e chave escolhidos na criação; só o admin vê e troca; protocolo valida o PDF', async () => {
+  const j = await as('joao'), d = await as('daniel');
+  const cat = (await d.req('GET', '/api/ai/catalog')).json.providers;
+  assert.deepEqual(cat.map(p => p.id), ['anthropic', 'openai', 'google']);
+  const SECRET = 'sk-teste-ia-1234567890';
+  assert.equal((await j.req('POST', '/api/reviews', { name: 'IA ruim', ai: { provider: 'openai', model: 'claude-opus-5-5' } })).status, 400);
+  const c = await j.req('POST', '/api/reviews', { name: 'Com IA', keys: { openai: SECRET }, ai: { provider: 'openai', model: 'gpt-6.2-sol' },
+    protocolUsage: { provider: 'openai', model: 'gpt-6.2-sol', input: 100, output: 10, usd: 0.0003, seconds: 4 } });
+  assert.equal(c.status, 200);
+  const RI = '/api/reviews/' + c.json.id;
+  const st = await j.req('GET', RI + '/ai');
+  assert.equal(st.json.config.provider, 'openai'); assert.equal(st.json.config.model, 'gpt-6.2-sol');
+  assert.equal(st.json.keys.find(k => k.provider === 'openai').hint, '•••7890');
+  assert.ok(!st.text.includes(SECRET), 'a chave não volta');
+  assert.ok(!(await j.req('GET', RI + '/apikeys')).json.keys.some(k => k.provider === 'openai'), 'chaves de IA fora do painel de resumos');
+  const log = (await j.req('GET', RI + '/log')).json;
+  assert.ok(JSON.stringify(log).includes('ia_protocolo') && JSON.stringify(log).includes('ia_config'), 'uso e escolha no log');
+  assert.equal((await d.req('GET', RI + '/ai')).status, 404, 'quem não é membro nem enxerga');
+  assert.equal((await d.req('GET', R1 + '/ai')).status, 403, 'revisor não abre a IA');
+  assert.equal((await j.req('PUT', RI + '/ai', { provider: 'google', model: 'gpt-6-luna' })).status, 400);
+  const up = await j.req('PUT', RI + '/ai', { provider: 'anthropic', model: 'claude-opus-5-5', key: 'chave-anthropic-abcd' });
+  assert.equal(up.status, 200); assert.equal(up.json.config.model, 'claude-opus-5-5');
+  assert.equal(up.json.keys.find(k => k.provider === 'anthropic').set, true);
+  assert.equal((await j.req('PUT', RI + '/ai', { provider: 'anthropic', model: 'claude-opus-5-5', removeKey: true })).json.keys.find(k => k.provider === 'anthropic').set, false);
+  // protocolo: nada importado ainda; PDF inválido é recusado antes de chamar a IA
+  assert.equal((await j.req('GET', RI + '/protocol')).json.protocol, null);
+  assert.equal((await j.req('PUT', RI + '/protocol', { data: { sections: {} } })).status, 404);
+  assert.equal((await j.req('PUT', RI + '/ai', { provider: 'openai', model: 'gpt-6-luna' })).status, 200);
+  const notPdf = await j.req('POST', RI + '/protocol', { name: 'x.pdf', data: Buffer.from('não sou pdf').toString('base64') });
+  assert.equal(notPdf.status, 400); assert.match(notPdf.json.error, /não é um PDF/);
+  assert.equal((await d.req('POST', R1 + '/protocol', { name: 'x.pdf', data: 'aGVsbG8=' })).status, 403);
+  assert.equal((await j.req('POST', '/api/ai/plan', { provider: 'openai', model: 'nada', data: 'aGVsbG8=' })).status, 400);
+  assert.equal((await j.req('POST', '/api/ai/plan', { provider: 'openai', model: 'gpt-6-luna', key: 'sk-1234567890', data: 'aGVsbG8=' })).status, 400);
+  assert.equal((await j.req('GET', '/api/ai/jobs/nao-existe')).status, 404);
+  assert.equal((await j.req('DELETE', RI, { confirm: 'Com IA' })).status, 200);
+});
+
 test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async () => {
   const j = await as('joao'), d = await as('daniel'), a = await as('artur');
   const rid = (await j.req('POST', '/api/reviews', { name: 'Etapas', screens: false, criteria: [{ kind: 'I', short: 'Adultos', full: '' }, { kind: 'E', short: 'Animais', full: '' }] })).json.id, R = '/api/reviews/' + rid;
@@ -687,13 +724,72 @@ test('pendências: cada um vê só as suas; o revisor comum nunca vê desempates
   // Etapa 2: o admin também cuida dos PDFs; o revisor só vê as suas decisões.
   assert.deepEqual((await j.req('POST', R + '/stages', {})).json, { stage: 2, articles: 2 });
   pj = await P(j);
-  assert.equal(pj.stage, 2); assert.deepEqual(kinds(pj), [['mine', 2], ['nopdf', 2]]); assert.deepEqual(pj.people.map(u => [u.name, u.n]), [['Daniel', 2]]);
+  assert.equal(pj.stage, 2); assert.deepEqual(kinds(pj), [['mine', 2], ['nopdf', 2]]);
+  assert.deepEqual(pj.people.map(u => [u.name, u.tiebreaker, u.n]), [['Daniel', false, 2], ['Artur', false, 2]], 'no texto completo, quem desempatou também lê');
   assert.deepEqual(kinds(await P(d)), [['mine', 2]], 'PDF é tarefa do admin');
+  assert.deepEqual(kinds(await P(a)), [['mine', 2]]);
+  assert.equal((await a.req('GET', R)).json.me.tiebreaker, false);
   assert.equal((await j.req('PUT', '/api/articles/' + ids[0] + '/pdf', { name: 'a.pdf', data: PDF_MIN.toString('base64') })).status, 200);
   assert.deepEqual(kinds(await P(j)), [['mine', 2], ['nopdf', 1]]);
   fl = (await j.req('GET', R + '/flow')).json;
   assert.deepEqual([fl.stage, fl.cur.total, fl.cur.open, fl.cur.pdf, fl.cur.next], [2, 2, 2, { have: 1, missing: 1, na: 0 }, { num: 3, articles: 0 }]);
+  // O papel da etapa 1 ficou guardado: tirar o desempate do Artur agora não muda o resultado já fechado.
+  const st1 = async () => (await j.req('GET', R + '/articles?stage=1')).json.articles.map(x => x.status);
+  const fechada = await st1();
+  assert.deepEqual(fechada, ['incluido_consenso', 'excluido_desempate', 'duvida_consenso']);
+  assert.equal((await j.req('PATCH', R + '/members/' + art, { tiebreaker: false })).status, 200);
+  assert.deepEqual(await st1(), fechada);
+  // Texto completo sem desempate: divergência vira "divergente" e não impede publicar; decide-se em colegiado.
+  for (const [aid, dj, dd, da] of [[ids[0], 'I', 'I', 'E'], [ids[2], 'I', 'I', 'I']]) { await decide(j, aid, dj); await decide(d, aid, dd); await decide(a, aid, da); }
+  const st2 = Object.fromEntries((await j.req('GET', R + '/articles')).json.articles.map(x => [x.id, [x.status, !!x.queue]]));
+  assert.deepEqual(st2, { [ids[0]]: ['divergente', false], [ids[2]]: ['incluido_consenso', false] });
+  fl = (await j.req('GET', R + '/flow')).json;
+  assert.deepEqual([fl.cur.open, fl.cur.waitTb, fl.cur.maybeAll, fl.cur.included], [0, 0, 1, 1]);
+  assert.deepEqual(kinds(await P(j)), [['nopdf', 1], ['publish', 1]]);
+  assert.equal((await j.req('PATCH', R, { published: true })).status, 200);
+  assert.deepEqual(kinds(await P(j)), [['nopdf', 1], ['maybe', 1]]);
   assert.equal((await j.req('DELETE', R, { confirm: 'Pendências' })).status, 200);
+});
+
+test('ficha de leitura: campos por pessoa, trechos ligados a um campo e a mesma visibilidade das anotações', async () => {
+  const j = await as('joao'), d = await as('daniel'), a = await as('artur');
+  const rid = (await j.req('POST', '/api/reviews', { name: 'Ficha', criteria: [{ kind: 'I', short: 'Adultos', full: '' }] })).json.id, R = '/api/reviews/' + rid;
+  assert.equal((await j.req('POST', R + '/import', { files: [{ name: 'f.bib', text: BIB_A }], skip: [] })).json.added, 3);
+  assert.equal((await j.req('POST', R + '/members', { username: 'daniel', role: 'reviewer' })).status, 200);
+  assert.equal((await j.req('POST', R + '/members', { username: 'artur', role: 'viewer' })).status, 200);
+  const aid = (await j.req('GET', R + '/articles')).json.articles[0].id, A = '/api/articles/' + aid;
+  const F = (c, body) => c.req('PUT', A + '/fields', body);
+  let r = await F(d, { field: 'objetivo', text: '  Avaliar erros clínicos.\r\nEm TC.  ' });
+  assert.equal(r.status, 200); assert.equal(r.json.changed, true);
+  assert.deepEqual([r.json.field.field, r.json.field.text, r.json.field.user], ['objetivo', 'Avaliar erros clínicos.\nEm TC.', 'Daniel']);
+  assert.equal((await F(d, { field: 'objetivo', text: 'Avaliar erros clínicos.\nEm TC.' })).json.changed, false, 'mesmo texto não grava de novo');
+  assert.equal((await F(d, { field: 'outro', text: 'x' })).status, 400);
+  assert.equal((await F(d, { field: 'dataset', text: 'x'.repeat(20001) })).status, 400);
+  assert.equal((await F(a, { field: 'dataset', text: 'x' })).status, 403, 'visualizador não preenche');
+  assert.equal((await F(j, { field: 'dataset', text: 'Do João' })).status, 200);
+  // Trecho marcado no PDF ligado a um campo: o campo substitui o critério.
+  r = await d.req('POST', A + '/annotations', { page: 2, quote: 'coorte retrospectiva', rects: [[0.1, 0.2, 0.3, 0.02]], field: 'metodologia', code: 'I1' });
+  assert.equal(r.status, 200); assert.deepEqual([r.json.annotation.field, r.json.annotation.code], ['metodologia', '']);
+  assert.equal((await d.req('POST', A + '/annotations', { page: 1, quote: 'x', field: 'nada' })).status, 400);
+  const nid = r.json.annotation.id;
+  assert.equal((await d.req('PUT', '/api/annotations/' + nid, { note: 'n', field: 'resultados' })).json.annotation.field, 'resultados');
+  // Antes de publicar, cada revisor vê só a própria ficha; o admin vê todas.
+  const G = async (c) => (await c.req('GET', A + '/annotations')).json;
+  let g = await G(d);
+  assert.deepEqual(g.fields.map(f => [f.user, f.field]), [['Daniel', 'objetivo']]);
+  assert.deepEqual(g.annotations.map(n => n.field), ['resultados']);
+  assert.ok(g.citekey);
+  g = await G(j);
+  assert.deepEqual(g.fields.map(f => [f.user, f.field]).sort(), [['Daniel', 'objetivo'], ['João', 'dataset']]);
+  // Texto vazio apaga o campo; o log guarda o que havia.
+  r = await F(d, { field: 'objetivo', text: '' });
+  assert.deepEqual([r.json.changed, r.json.field], [true, null]);
+  assert.deepEqual((await G(d)).fields, []);
+  const fc = (await j.req('GET', R + '/log?action=ficha_campo')).json.rows;
+  assert.deepEqual(fc.map(e => [e.actor, e.detail.campo, e.detail.para]), [['Daniel', 'objetivo', ''], ['João', 'dataset', 'Do João'], ['Daniel', 'objetivo', 'Avaliar erros clínicos.\nEm TC.']]);
+  // Exportação das anotações indica o campo.
+  assert.match((await j.req('GET', R + '/export/anotacoes.csv')).text, /Resultados/);
+  assert.equal((await j.req('DELETE', R, { confirm: 'Ficha' })).status, 200, 'excluir revisão apaga também as fichas');
 });
 
 test('acessos: admin da revisão vê só as pessoas dela; admin master vê todas as contas', async () => {
