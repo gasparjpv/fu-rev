@@ -33,7 +33,7 @@ O sistema guarda várias revisões ao mesmo tempo. Cada uma tem seus próprios a
 |---|---|---|
 | Admin master | o sistema todo | vê e administra todas as revisões; cria, desativa e redefine contas (aba Contas) |
 | Administrador | uma revisão | gerencia pessoas, critérios, importação, duplicados, publicação e CSVs; é o único que vê o log; por padrão também faz triagem (dá para desmarcar) e pode atuar em nome de um revisor |
-| Revisor | uma revisão | decide Incluir, Excluir ou Talvez com os códigos dos critérios; o de desempate decide só os conflitos |
+| Revisor | uma revisão | decide Incluir, Excluir ou Talvez com os códigos dos critérios; o de desempate decide só os conflitos da etapa 1 e, no texto completo, lê e decide como os demais |
 | Visualizador | uma revisão | acompanha tudo (decisões, comentários, situação e resumo), sem alterar nada e sem contar no consenso |
 
 - Ao entrar, a pessoa vê só as revisões em que tem papel. Qualquer pessoa pode criar uma revisão nova e fica como administradora dela.
@@ -79,11 +79,17 @@ A IA entra só para ler protocolos; ela copia o texto do documento e não escrev
 | Revisor de desempate | idem, mais a **fila de desempate** (artigos em que os demais divergiram), sem ver quem votou o quê | tudo |
 | Administrador e visualizador | tudo sempre | tudo |
 
-- Situação final: consenso entre os revisores comuns; havendo divergência, vale a decisão de quem é de desempate.
+- Situação final: consenso entre os revisores comuns; havendo divergência, na etapa 1 vale a decisão de quem é de desempate.
+  No texto completo não há desempate: todos leem e decidem, e o artigo em que divergirem fica "divergente", decidido em colegiado
+  depois de publicar, como os talvez. Quem triou cada etapa e com que papel fica guardado ao iniciar a seguinte: mudar o papel
+  depois não altera o resultado de uma etapa encerrada.
 - **Pendências:** o botão no topo da revisão mostra o que falta do lado de cada um na etapa atual (decisões, desempates; para o admin, PDFs, talvez a decidir, publicação e andamento dos revisores), com link para a triagem já filtrada. Segue as mesmas regras de visibilidade, inclusive no "Ver como".
 - O servidor aplica as regras de visibilidade: o que não pode ser visto nem sai pela API. Quem não participa de uma revisão recebe "não encontrada".
 
-Etapas: **1. Título e resumo** → **2. Texto completo** (PDFs, leitor com anotações, "texto completo não obtido") → **3. Síntese**.
+Etapas: **1. Título e resumo** → **2. Texto completo** (PDFs, leitor com anotações e ficha de leitura, "texto completo não obtido") → **3. Síntese**.
+No leitor de PDF, a decisão é só Incluir, Excluir ou Talvez, sem motivo. A **ficha de leitura** traz nome, autores e ID LaTeX
+do artigo e um campo para cada parte (objetivo, contribuições, dataset, metodologia, resultados, achados principais, discussão,
+limitações): escreve-se no campo ou marca-se um trecho do PDF e escolhe-se o campo; cada pessoa tem a sua ficha.
 Só o administrador publica uma etapa e envia os artigos para a seguinte, pela aba **Etapas**: um fluxo passo a passo que marca o que já foi feito, destaca o que falta agora (com o botão certo) e diz o que libera os passos seguintes. Na síntese não há decisões: todos veem
 os comentários e anotações de todos, e o painel gera o pacote LaTeX (`main.tex` do modelo escolhido, `referencias.bib`
 e uma seção "Rascunho da triagem" em azul-claro com PRISMA, comentários e trechos citados) para abrir no Overleaf ou baixar em .zip.
@@ -98,6 +104,26 @@ docker compose stop
 docker run --rm -v <nome-do-volume>:/data -v "$PWD":/out busybox tar czf /out/backup-triagem.tgz -C /data .
 docker compose start
 ```
+
+### Cópia de produção antes de deploys e testes
+
+Antes de cada deploy (e antes de testar uma mudança que mexe em dados), copie os dados de produção e confira
+que a versão nova não altera nada do que já existe. Os dois scripts só leem a produção: o banco é copiado com
+`VACUUM INTO` para o `/tmp` do container (fora do volume), conferido por SHA-256 e `integrity_check` e apagado de lá.
+
+```bash
+PROD_SSH=root@<servidor> scripts/prod-snapshot.sh   # → data/prod/<data-hora>/ (banco + PDFs + origem.json)
+node scripts/prod-compare.mjs                       # produção (origin/main) × esta pasta, na cópia mais recente
+```
+
+`prod-compare.mjs` roda as duas versões, cada uma numa cópia temporária, e compara, revisão por revisão e etapa
+por etapa, as situações dos artigos, o CSV de decisões e quem tem trabalho na etapa atual; depois confere linha a
+linha que nenhum dado já existente sumiu ou mudou (só linhas, colunas e tabelas novas). Sai com código 1 se algo
+mudar. Aceita outra cópia e outro ref: `node scripts/prod-compare.mjs data/prod/<data-hora> v1.3.0`.
+
+Para trabalhar localmente com os dados de produção: `scripts/prod-snapshot.sh --instalar` (com o servidor local
+parado) guarda o banco e os PDFs locais em `data/backup/local-antes-prod-<data-hora>/` e instala a cópia em
+`data/triagem.db`. Variáveis: `PROD_SSH` (obrigatória), `PROD_CONTAINER` (padrão `triagem`), `PROD_DATA` (padrão `/data`).
 
 ## Segurança (resumo)
 
@@ -129,4 +155,5 @@ A partir da **v1.0.0** a `main` é estável: cada commit nela corresponde a uma 
 
 `server.js` API e arquivos estáticos · `db.js` banco, migrações, senhas e carga inicial · `bib.js` leitura de BibTeX · `dedup.js` detecção de duplicados ·
 `abstracts.js` busca de resumos · `apikeys.js` chaves de API · `ai.js` leitura de protocolos com IA · `pdfs.js` PDFs do texto completo · `latex.js` pacote LaTeX/Overleaf da síntese ·
-`templates/latex/` modelos de revista · `templates/prompts/` prompts e esquemas da IA · `public/` interface · `seed/` dados do Rayyan e critérios · `tests/` testes.
+`templates/latex/` modelos de revista · `templates/prompts/` prompts e esquemas da IA · `public/` interface · `seed/` dados do Rayyan e critérios · `tests/` testes ·
+`scripts/` cópia de produção e comparação antes de deploys.

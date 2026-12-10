@@ -25,8 +25,12 @@ const STATUS = {
   incluido_consenso: 'Incluído (consenso)', excluido_consenso: 'Excluído (consenso)', duvida_consenso: 'Em dúvida (consenso)',
   incluido_desempate: 'Incluído (desempate)', excluido_desempate: 'Excluído (desempate)', talvez_desempate: 'Talvez (desempate)',
   aguardando_desempate: 'Aguardando desempate', aguardando_revisor: 'Aguardando outro revisor', pendente: 'Sem decisões',
-  nao_obtido: 'Texto completo não obtido',
+  divergente: 'Divergente (decidir em colegiado)', nao_obtido: 'Texto completo não obtido',
 };
+// Ficha de leitura do texto completo (mesmas chaves do servidor).
+const NOTE_FIELDS = [['objetivo', 'Objetivo'], ['contribuicoes', 'Contribuições'], ['dataset', 'Dataset'], ['metodologia', 'Metodologia'],
+  ['resultados', 'Resultados'], ['achados', 'Achados principais'], ['discussao', 'Discussão'], ['limitacoes', 'Limitações']];
+const FIELD_LABEL = Object.fromEntries(NOTE_FIELDS);
 const ACTION = {
   decisao: 'Decisão', comentario_criado: 'Comentário', comentario_editado: 'Comentário editado', comentario_removido: 'Comentário removido',
   importacao: 'Importação (Rayyan)', importacao_bib: 'Importação BibTeX', duplicado_marcado: 'Marcado como duplicado', duplicado_desfeito: 'Duplicado restaurado',
@@ -36,13 +40,13 @@ const ACTION = {
   etapa_iniciada: 'Etapa iniciada', etapa_desfeita: 'Início de etapa desfeito', etapa_escolha: 'Escolha para a próxima etapa',
   pdf_anexado: 'PDF anexado', pdf_removido: 'PDF removido', pdfs_buscados: 'PDFs buscados em acesso aberto',
   latex_exportado: 'Kit LaTeX exportado', texto_nao_obtido: 'Texto completo não obtido', texto_nao_obtido_desfeito: 'Texto não obtido desfeito (voltou à triagem)',
-  anotacao_criada: 'Anotação no PDF', anotacao_editada: 'Anotação editada', anotacao_removida: 'Anotação removida',
+  anotacao_criada: 'Anotação no PDF', anotacao_editada: 'Anotação editada', anotacao_removida: 'Anotação removida', ficha_campo: 'Ficha de leitura',
 };
 // Eventos de acesso (aba Acessos do log e página Contas).
 const ACCESS = { login: 'Entrou com a senha', acesso: 'Voltou ao sistema', logout: 'Saiu', login_falhou: 'Senha incorreta', senha_alterada: 'Criou ou trocou a senha', senha_redefinida: 'Senha redefinida' };
-const PUBLIC_ACTIONS = ['decisao', 'comentario_criado', 'comentario_editado', 'comentario_removido', 'importacao', 'anotacao_criada', 'anotacao_editada', 'anotacao_removida'];
+const PUBLIC_ACTIONS = ['decisao', 'comentario_criado', 'comentario_editado', 'comentario_removido', 'importacao', 'anotacao_criada', 'anotacao_editada', 'anotacao_removida', 'ficha_campo'];
 const PAGE = 30;
-const MAYBE = new Set(['duvida_consenso', 'talvez_desempate']);
+const MAYBE = new Set(['duvida_consenso', 'talvez_desempate', 'divergente']);
 const FILTERS = () => ({ q: '', mine: [], code: '', queue: false, status: '', reveal: false, next: '', pdf: '' });
 // Artigos que contam na triagem: os de texto completo não obtido saíram dela.
 const screened = () => S.articles.filter(a => !a.unavailable);
@@ -215,7 +219,7 @@ function decanterEl(title) {
   };
   return box;
 }
-const FINAL_LAYER = { incluido_consenso: 'I', incluido_desempate: 'I', excluido_consenso: 'E', excluido_desempate: 'E', duvida_consenso: 'M', talvez_desempate: 'M' };
+const FINAL_LAYER = { incluido_consenso: 'I', incluido_desempate: 'I', excluido_consenso: 'E', excluido_desempate: 'E', duvida_consenso: 'M', talvez_desempate: 'M', divergente: 'M' };
 function finalCounts(arts) {
   const c = { I: 0, M: 0, E: 0, U: 0 };
   arts.forEach(a => { c[FINAL_LAYER[a.status] || 'U']++; });
@@ -1258,7 +1262,7 @@ function hl(text) {
 function buildCard(a) { const c = el('article', { class: 'card', id: 'a' + a.id }); fillCard(c, a); return c; }
 function refreshCard(a) { const c = document.getElementById('a' + a.id); if (c) fillCard(c, a); }
 
-const STATUS_DEC = { incluido_consenso: 'I', incluido_desempate: 'I', excluido_consenso: 'E', excluido_desempate: 'E', duvida_consenso: 'M', talvez_desempate: 'M' };
+const STATUS_DEC = { incluido_consenso: 'I', incluido_desempate: 'I', excluido_consenso: 'E', excluido_desempate: 'E', duvida_consenso: 'M', talvez_desempate: 'M', divergente: 'M' };
 function othersBox(a, exclude) {
   return el('div', { class: 'others' }, screenerList().filter(u => u.id !== exclude).map(u => {
     const o = (a.others || {})[u.id];
@@ -1330,7 +1334,9 @@ function fillCard(card, a) {
     S.rb.criteria.filter(c => c.kind === kind && (!ro || (m && m.codes.includes(c.id)))).map(c => el('button', { type: 'button', class: 'chip ' + kind, disabled: ro, title: c.id + ' · ' + (c.full || c.short), 'aria-pressed': String(!!m && m.codes.includes(c.id)), onclick: () => toggleCode(a, c.id) }, c.id + ' ' + c.short)));
   const parts = [head, meta, absEl, decbar];
   if (locked && !a.unavailable) parts.push(el('div', { class: 'meta lock' }, closed() ? 'Decisões travadas: esta etapa foi encerrada.' : me().canAdmin ? 'Decisões travadas: os resultados foram publicados. Para alterar, desfaça a publicação em Configuração.' : 'Decisões travadas: os resultados foram publicados.'));
-  if (ro) { if (m) ['I', 'E'].filter(k => m.codes.some(c => c[0] === k)).forEach(k => parts.push(chips(k, k === 'I' ? 'Inclusão' : 'Exclusão'))); }
+  // Na leitura do PDF basta a decisão (incluir, excluir ou talvez), sem motivo; os motivos ficam na lista da triagem.
+  if (inPdf) { if (!ro && !m) parts.push(el('div', { class: 'meta' }, 'Leia o texto completo e escolha incluir, excluir ou talvez. Não precisa de motivo.')); }
+  else if (ro) { if (m) ['I', 'E'].filter(k => m.codes.some(c => c[0] === k)).forEach(k => parts.push(chips(k, k === 'I' ? 'Inclusão' : 'Exclusão'))); }
   else if (!m) parts.push(el('div', { class: 'meta' }, 'Escolha uma decisão para marcar os motivos.'));
   else if (m.dec === 'M') parts.push(chips('I', 'Inclusão'), chips('E', 'Exclusão'));
   else {
@@ -1416,7 +1422,7 @@ function viewResumo(main) {
   const cnt = {}; S.articles.forEach(a => { cnt[a.status] = (cnt[a.status] || 0) + 1; });
   const sum = (...k) => k.reduce((s, x) => s + (cnt[x] || 0), 0);
   const kp = [[n, 'artigos'], [sum('incluido_consenso', 'incluido_desempate'), 'incluídos'], [sum('excluido_consenso', 'excluido_desempate'), 'excluídos'],
-    [sum('talvez_desempate', 'duvida_consenso'), 'em dúvida'], [sum('aguardando_desempate', 'aguardando_revisor', 'pendente'), 'pendentes']];
+    [sum('talvez_desempate', 'duvida_consenso', 'divergente'), 'em dúvida'], [sum('aguardando_desempate', 'aguardando_revisor', 'pendente'), 'pendentes']];
   if (cnt.nao_obtido) kp.push([cnt.nao_obtido, 'textos não obtidos']);
   const ov = decanterEl('Situação final dos artigos');
   ov.update('Com situação final', finalCounts(arts), n, false);
@@ -1456,7 +1462,8 @@ function describe(r) {
     case 'latex_exportado': return t('modelo {m}', { m: d.modelo }) + (d.destino === 'overleaf' ? ' → Overleaf' : ' (.zip)') + ' · ' + plural(d.artigos, 'artigo', 'artigos');
     case 'texto_nao_obtido': case 'texto_nao_obtido_desfeito': return stageLabel(d.etapa) + ': ' + d.motivo;
     case 'pdfs_buscados': return t('{a} de {b} encontrados', { a: d.encontrados, b: d.procurados }) + (d.fontes && Object.keys(d.fontes).length ? ' (' + Object.entries(d.fontes).map(([k, v]) => k + ' ' + v).join(', ') + ')' : '') + (d.interrompida ? t('; interrompida') : '');
-    case 'anotacao_criada': case 'anotacao_removida': return t('p. {n}', { n: d.pagina }) + (d.criterio ? ' · ' + d.criterio : '') + (d.trecho ? ' · “' + d.trecho.slice(0, 160) + (d.trecho.length > 160 ? '…' : '') + '”' : '') + (d.nota ? ' · ' + d.nota : '');
+    case 'ficha_campo': return stageLabel(d.etapa) + ' · ' + t(FIELD_LABEL[d.campo] || d.campo) + ': ' + (d.para ? d.para.slice(0, 200) + (d.para.length > 200 ? '…' : '') : t('(apagado)'));
+    case 'anotacao_criada': case 'anotacao_removida': return t('p. {n}', { n: d.pagina }) + (d.campo ? ' · ' + t(FIELD_LABEL[d.campo] || d.campo) : '') + (d.criterio ? ' · ' + d.criterio : '') + (d.trecho ? ' · “' + d.trecho.slice(0, 160) + (d.trecho.length > 160 ? '…' : '') + '”' : '') + (d.nota ? ' · ' + d.nota : '');
     case 'anotacao_editada': return (d.nota_de !== d.nota_para ? (d.nota_de || '∅') + ' → ' + (d.nota_para || '∅') : '') + (d.criterio_de !== d.criterio_para ? (d.nota_de !== d.nota_para ? '; ' : '') + (d.criterio_de || '∅') + ' → ' + (d.criterio_para || '∅') : '');
     case 'etapa_escolha': return (d.entra ? t('Vai para a {etapa}', { etapa: stageLabel(d.etapa) }) : t('Não vai para a {etapa}', { etapa: stageLabel(d.etapa) })) + (d.para === null ? ' ' + t('(volta ao automático)') : ' ' + t('(escolha manual)'));
     case 'importacao':
@@ -1807,6 +1814,8 @@ function synthSteps() {
 function flowSteps(f) {
   const c = f.cur, pub = f.published, nx = stageLabel(f.stage + 1);
   const prim = c.people.filter(p => !p.tiebreaker), tbs = c.people.filter(p => p.tiebreaker);
+  // Texto completo: sem desempate; todos leem, e as divergências se decidem em colegiado com os talvez.
+  const full = f.stage >= 2;
   const triDone = pub || c.open === 0, tbDone = pub || (triDone && c.waitTb === 0), ready = triDone && tbDone;
   const steps = [];
   if (c.pdf) steps.push({ state: c.pdf.missing ? 'now' : 'done', title: 'Reunir os PDFs',
@@ -1814,12 +1823,12 @@ function flowSteps(f) {
       : t('Todos os {n} artigos da triagem têm PDF.', { n: c.total }),
     body: c.pdf.na ? el('p', { class: 'meta' }, t('{n} fora da triagem.', { n: plural(c.pdf.na, 'texto não obtido', 'textos não obtidos') })) : null,
     acts: [c.pdf.missing ? fbtn('Ver artigos sem PDF', () => goPending({ pdf: 'without' }), 'pri') : null] });
-  steps.push({ state: pub && c.open ? 'warn' : triDone ? 'done' : 'now', title: 'Triagem pelos revisores',
+  steps.push({ state: pub && c.open ? 'warn' : triDone ? 'done' : 'now', title: full ? 'Leitura do texto completo pelos revisores' : 'Triagem pelos revisores',
     text: c.open && pub ? t('{n} sem a decisão de todos quando os resultados foram publicados.', { n: plural(c.open, 'artigo ficou', 'artigos ficaram') })
       : c.open ? t('{n} ainda sem a decisão de todos os revisores.', { n: plural(c.open, 'artigo', 'artigos') }) : 'Todos os revisores decidiram todos os artigos.',
     body: prim.length ? el('ul', { class: 'fpeople' }, prim.map(p => el('li', null, el('span', null, p.name), el('span', { class: 'meta' }, t('{a} de {b}', { a: p.done, b: p.total })), trace(p.total ? p.done / p.total * 100 : 0, t('Progresso de {nome}', { nome: p.name }))))) : null,
     acts: [!triDone ? fbtn('Abrir a triagem', () => goPending({}), 'pri') : null] });
-  if (tbs.length || c.waitTb) {
+  if (!full && (tbs.length || c.waitTb)) {
     const who = tbs.map(p => p.name).join(', ');
     steps.push({ state: pub && c.waitTb ? 'warn' : tbDone ? 'done' : c.waitTb ? 'now' : 'next', title: 'Desempate',
       text: !tbs.length ? t('{n} com revisores divergentes, mas ninguém faz desempate. Marque um revisor de desempate em Configuração, em Pessoas.', { n: plural(c.waitTb, 'artigo', 'artigos') })
@@ -1832,12 +1841,13 @@ function flowSteps(f) {
   steps.push({ state: pub ? 'done' : ready ? 'now' : 'next', title: 'Publicar os resultados',
     text: pub ? 'Publicados: todos veem as decisões e os comentários de todos, e as decisões estão travadas.'
       : ready ? 'Tudo decidido. Ao publicar, cada revisor passa a ver as decisões e os comentários dos outros, e as decisões travam.'
+      : full ? 'Libera quando todos os revisores decidirem. Antes disso, cada revisor vê só as próprias decisões.'
       : 'Libera quando a triagem e os desempates terminarem. Antes disso, cada revisor vê só as próprias decisões.',
     acts: [pub ? fbtn('Desfazer publicação', () => setPublished(true), 'quiet') : fbtn(ready ? 'Publicar resultados' : 'Publicar mesmo assim', () => setPublished(false), ready ? 'pri' : 'quiet')] });
-  steps.push({ state: !pub ? 'next' : c.maybe ? 'now' : 'done', title: 'Decidir os talvez em colegiado',
-    text: !c.maybeAll ? (pub ? 'Nenhum artigo ficou em dúvida.' : 'Nenhum artigo em dúvida até agora.')
-      : !pub ? t('{n} até agora. Depois de publicar, decida em colegiado se cada um vai para a {etapa}.', { n: plural(c.maybeAll, 'artigo em dúvida', 'artigos em dúvida'), etapa: nx })
-      : c.maybe ? t('{n} decisão: no próprio artigo, envie ou não cada um para a {etapa}.', { n: plural(c.maybe, 'artigo em dúvida aguarda', 'artigos em dúvida aguardam'), etapa: nx })
+  steps.push({ state: !pub ? 'next' : c.maybe ? 'now' : 'done', title: full ? 'Decidir os talvez e as divergências em colegiado' : 'Decidir os talvez em colegiado',
+    text: !c.maybeAll ? (pub ? (full ? 'Nenhum artigo ficou em dúvida ou com divergência.' : 'Nenhum artigo ficou em dúvida.') : (full ? 'Nenhum artigo em dúvida ou com divergência até agora.' : 'Nenhum artigo em dúvida até agora.'))
+      : !pub ? t('{n} até agora. Depois de publicar, decida em colegiado se cada um vai para a {etapa}.', { n: full ? plural(c.maybeAll, 'artigo em dúvida ou com divergência', 'artigos em dúvida ou com divergência') : plural(c.maybeAll, 'artigo em dúvida', 'artigos em dúvida'), etapa: nx })
+      : c.maybe ? t('{n} decisão: no próprio artigo, envie ou não cada um para a {etapa}.', { n: full ? plural(c.maybe, 'artigo em dúvida ou com divergência aguarda', 'artigos em dúvida ou com divergência aguardam') : plural(c.maybe, 'artigo em dúvida aguarda', 'artigos em dúvida aguardam'), etapa: nx })
       : t('Os {n} em dúvida já foram decididos.', { n: c.maybeAll }),
     acts: [pub && c.maybe ? fbtn('Ver os em dúvida', () => goPending({ next: 'maybe' }), 'pri') : null] });
   steps.push({ state: pub && !c.maybe ? 'now' : 'next', title: t('Iniciar a {etapa}', { etapa: nx }),
@@ -1978,8 +1988,8 @@ async function drawPeople(box) {
     } catch (e) { toast(e.message, true); }
   } }, 'Adicionar');
   box.replaceChildren(el('h2', { class: 'sec' }, 'Pessoas'),
-    el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Nome', 'Papel', 'Desempate', 'Faz triagem', 'Decisões', 'Comentários', ''].map(h => el('th', null, h)))), el('tbody', null, rows))),
-    el('p', { class: 'meta' }, 'Administradores gerenciam a revisão e, se marcado, também fazem triagem. Revisores de desempate decidem só os conflitos. Visualizadores acompanham tudo sem alterar nada.'),
+    el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Nome', 'Papel', 'Desempate (etapa 1)', 'Faz triagem', 'Decisões', 'Comentários', ''].map(h => el('th', null, h)))), el('tbody', null, rows))),
+    el('p', { class: 'meta' }, 'Administradores gerenciam a revisão e, se marcado, também fazem triagem. Revisores de desempate decidem só os conflitos da etapa 1 (título e resumo); no texto completo, leem e decidem como os demais revisores, e o que fizeram na etapa 1 não muda. Visualizadores acompanham tudo sem alterar nada.'),
     el('h3', { class: 'sub' }, 'Adicionar pessoa'),
     el('div', { class: 'formgrid' }, field('Usuário', nu.username), field('Papel', nu.role), el('label', { class: 'chk', for: 'ntb' }, nu.tb, 'Desempate')),
     el('details', { class: 'leg' }, el('summary', null, 'A pessoa ainda não tem conta? Crie aqui'),
@@ -2208,7 +2218,7 @@ async function patchPdfs() {
 }
 
 /* ----- leitor (PDF.js) ----- */
-const RD = { gen: 0, doc: null, pdfjs: null, a: null, pages: [], io: null, zoom: 'fit', scale: 1, notes: [], pending: null, sel: null, flash: null };
+const RD = { gen: 0, doc: null, pdfjs: null, a: null, pages: [], io: null, zoom: 'fit', scale: 1, notes: [], fields: [], pending: null, sel: null, flash: null };
 let pdfjsP = null;
 function loadPdfjs() {
   if (!pdfjsP) {
@@ -2221,7 +2231,7 @@ function closePdf() {
   RD.gen++;
   if (RD.io) RD.io.disconnect();
   if (RD.doc) { try { RD.doc.destroy(); } catch { /* */ } }
-  Object.assign(RD, { doc: null, a: null, pages: [], io: null, notes: [], pending: null, sel: null, flash: null, pane: null });
+  Object.assign(RD, { doc: null, a: null, pages: [], io: null, notes: [], fields: [], pending: null, sel: null, flash: null, pane: null, fichaBox: null });
 }
 function viewPdf(main) {
   closePdf();
@@ -2245,8 +2255,11 @@ function viewPdf(main) {
   const card = buildCard(a);
   RD.notesBox = el('div', { class: 'ntlist' });
   RD.formBox = el('div');
+  RD.fichaBox = el('div', { class: 'ficha' });
   const side = el('aside', { class: 'pdfside', 'aria-label': 'Artigo e anotações' }, card,
-    el('section', { class: 'notesec' }, el('h2', { class: 'sec' }, 'Anotações'), RD.formBox, RD.notesBox,
+    el('section', { class: 'notesec' }, el('h2', { class: 'sec' }, 'Anotações'), RD.formBox,
+      el('h3', { class: 'sub' }, 'Ficha de leitura'), RD.fichaBox,
+      el('h3', { class: 'sub' }, 'Comentários'), RD.notesBox,
       viewing() ? null : el('div', { class: 'ntexp' }, el('span', { class: 'meta' }, 'Para o texto final (todos os artigos anotados):'),
         el('a', { class: 'btn sm quiet', href: R('/export/anotacoes.md?stage=' + S.stage), download: '' }, 'Anotações (.md)'),
         el('a', { class: 'btn sm quiet', href: R('/export/referencias.bib?stage=' + S.stage), download: '' }, 'Referências (.bib)'))));
@@ -2370,7 +2383,7 @@ function updPage() { if (RD.pageLbl && RD.pages.length) RD.pageLbl.textContent =
 function drawHl(p) {
   if (!p || !p.hl) return;
   const box = (r, cls) => { const d = el('div', { class: 'mk ' + cls }); Object.assign(d.style, { left: r[0] * 100 + '%', top: r[1] * 100 + '%', width: r[2] * 100 + '%', height: r[3] * 100 + '%' }); return d; };
-  put(p.hl, RD.notes.filter(n => n.page === p.num).flatMap(n => n.rects.map(r => box(r, (n.code ? n.code[0] : 'N') + (RD.flash === n.id ? ' flash' : '')))),
+  put(p.hl, RD.notes.filter(n => n.page === p.num).flatMap(n => n.rects.map(r => box(r, noteCls(n) + (RD.flash === n.id ? ' flash' : '')))),
     RD.pending && RD.pending.page === p.num ? RD.pending.rects.map(r => box(r, 'pend')) : null);
 }
 const redrawHl = () => RD.pages.forEach(drawHl);
@@ -2418,28 +2431,80 @@ async function loadNotes(a, gen) {
   try {
     const r = await api('/api/articles/' + a.id + '/annotations?' + q);
     if (gen !== RD.gen) return;
-    RD.notes = r.annotations; RD.key = r.citekey; a.notes = r.annotations.length;
+    RD.notes = r.annotations; RD.fields = r.fields || []; RD.key = r.citekey; a.notes = r.annotations.length;
     renderNotes(); redrawHl();
   } catch (e) { if (gen === RD.gen) put(RD.notesBox, el('p', { class: 'err' }, e.message)); }
 }
+const noteCls = (n) => n.field ? 'F' : n.code ? n.code[0] : 'N';
+const notePos = (x, z) => x.page - z.page || (x.rects[0] || [0, 0])[1] - (z.rects[0] || [0, 0])[1] || x.id - z.id;
 function renderNotes() {
+  renderFicha();
   const box = RD.notesBox; if (!box) return;
-  const y = (n) => (n.rects[0] || [0, 0])[1];
-  const list = [...RD.notes].sort((x, z) => x.page - z.page || y(x) - y(z) || x.id - z.id);
+  const list = RD.notes.filter(n => !n.field).sort(notePos);
   if (!list.length) {
-    put(box, el('p', { class: 'meta' }, !RD.a.pdf ? 'Nenhuma anotação.' : canNote() ? 'Selecione um trecho no PDF para anotar, ou use "Nota nesta página".' : 'Nenhuma anotação nesta etapa.'));
+    put(box, el('p', { class: 'meta' }, !RD.a.pdf ? 'Nenhum comentário.' : canNote() ? 'Selecione um trecho no PDF e escolha o campo da ficha, ou guarde como comentário. Sem trecho, use "Nota nesta página".' : 'Nenhum comentário nesta etapa.'));
     return;
   }
   put(box, list.map(noteEl));
+}
+// Ficha de leitura: nome, autores e ID LaTeX vêm do artigo; cada campo tem o texto escrito por quem lê
+// e os trechos marcados no PDF para ele. Quem vê tudo (admin, resultados publicados) vê também a ficha dos outros.
+function renderFicha() {
+  const box = RD.fichaBox, a = RD.a; if (!box || !a) return;
+  const edit = canNote();
+  const copyKey = async () => { try { await navigator.clipboard.writeText(RD.key); toast('ID LaTeX copiado.'); } catch { toast('Não foi possível copiar.', true); } };
+  const meta = (label, value, extra) => el('div', { class: 'fmeta' }, el('span', { class: 'fl' }, label), el('div', { class: 'fval' }, value || '—', extra || null));
+  put(box,
+    el('div', { class: 'fmetas' },
+      meta('Nome do paper', a.title),
+      meta('Autores', a.authors),
+      meta('ID LaTeX', RD.key ? el('code', null, RD.key) : '', RD.key ? el('button', { class: 'link sm', type: 'button', onclick: copyKey }, 'Copiar') : null)),
+    NOTE_FIELDS.map(([k, label]) => fieldBlock(k, label, edit)));
+}
+const isMine = (f) => f.user_id === S.targetId && f.stage === S.stage;
+function fieldBlock(k, label, edit) {
+  const mine = RD.fields.find(f => f.field === k && isMine(f));
+  const others = RD.fields.filter(f => f.field === k && !isMine(f));
+  const notes = RD.notes.filter(n => n.field === k).sort(notePos);
+  let body;
+  if (edit) {
+    body = el('textarea', { class: 'ftxt', maxlength: '20000', rows: '2', 'aria-label': label, placeholder: 'Escreva aqui ou marque um trecho no PDF…' });
+    body.value = mine ? mine.text : '';
+    body.addEventListener('change', () => saveField(k, body.value));
+  } else body = mine ? el('div', { class: 'txt' }, mine.text) : null;
+  return el('div', { class: 'ffld' },
+    el('div', { class: 'fhd' }, el('h4', null, label), notes.length ? el('span', { class: 'meta' }, plural(notes.length, 'trecho', 'trechos')) : null),
+    body,
+    others.map(f => el('div', { class: 'foth' }, el('div', { class: 'who' }, el('b', null, f.user), f.stage !== S.stage ? ' · ' + stageLabel(f.stage) : '', ' · ', el('time', null, fmt(f.updated_at))), el('div', { class: 'txt' }, f.text))),
+    notes.length ? el('div', { class: 'ntlist' }, notes.map(noteEl)) : null,
+    !body && !others.length && !notes.length ? el('p', { class: 'meta' }, 'Nada anotado.') : null);
+}
+// Grava o texto de um campo da ficha ao sair dele (vazio apaga). A tela muda na hora; se falhar, volta.
+async function saveField(k, text) {
+  const a = RD.a, v = text.trim();
+  const prev = RD.fields.find(f => f.field === k && isMine(f)) || null;
+  if ((prev ? prev.text : '') === v) return;
+  const rest = RD.fields.filter(f => !(f.field === k && isMine(f)));
+  RD.fields = v ? [...rest, { ...(prev || { user_id: S.targetId, user: userName(S.targetId), stage: S.stage, field: k }), text: v, updated_at: new Date().toISOString() }] : rest;
+  try {
+    const r = await api('/api/articles/' + a.id + '/fields', { method: 'PUT', body: { field: k, text: v, stage: S.stage, as: acting() ? S.targetId : undefined } });
+    if (RD.a !== a) return;
+    RD.fields = [...RD.fields.filter(f => !(f.field === k && isMine(f))), ...(r.field ? [r.field] : [])];
+    if (r.changed) toast(t('{campo}: salvo.', { campo: t(FIELD_LABEL[k]) }));
+  } catch (e) {
+    if (RD.a === a) { RD.fields = prev ? [...rest, prev] : rest; renderFicha(); }
+    toast(e.message, true);
+  }
 }
 function noteEl(n) {
   const crit = n.code ? S.rb.criteria.find(c => c.id === n.code) : null;
   const own = !viewing() && !closed() && me().role !== 'viewer' && (n.user_id === S.user.id || me().canAdmin) && (n.stage == null || n.stage === curStage());
   const jump = () => jumpTo(n);
-  return el('div', { class: 'nt ' + (n.code ? n.code[0] : 'N') },
+  return el('div', { class: 'nt ' + noteCls(n) },
     el('div', { class: 'nh' },
       el('button', { class: 'pgn', type: 'button', title: t('Ir para a página {n}', { n: n.page }), onclick: jump }, t('p. {n}', { n: n.page })),
-      crit ? el('span', { class: 'ncrit ' + crit.kind, title: crit.full || crit.short }, crit.id + ' ' + crit.short) : el('span', { class: 'ncrit' }, 'Comentário'),
+      n.field ? el('span', { class: 'ncrit F' }, FIELD_LABEL[n.field] || n.field)
+        : crit ? el('span', { class: 'ncrit ' + crit.kind, title: crit.full || crit.short }, crit.id + ' ' + crit.short) : el('span', { class: 'ncrit' }, 'Comentário'),
       el('span', { class: 'who' }, el('b', null, n.user), ' ', el('time', null, fmt(n.created_at)), n.edited_at ? ' · ' + t('editado') : '', n.stage && n.stage !== S.stage ? ' · ' + stageLabel(n.stage) : '')),
     n.quote ? el('blockquote', { onclick: jump }, n.quote) : null,
     n.note ? el('div', { class: 'txt' }, n.note) : null,
@@ -2466,25 +2531,33 @@ function openNoteForm(init, ex) {
   if (!ex) { RD.pending = { page: init.page, rects: init.rects }; redrawHl(); getSelection().removeAllRanges(); if (RD.float) RD.float.hidden = true; }
   const ta = el('textarea', { maxlength: '4000', placeholder: init.quote ? 'Comentário (opcional)…' : 'Comentário…', 'aria-label': 'Comentário' });
   ta.value = ex ? ex.note : '';
-  // Tipo: comentário livre (para o texto final) ou motivo de inclusão/exclusão (com critério).
-  let kind = ex && ex.code ? 'motivo' : 'comentario';
+  // Destino do trecho: um campo da ficha de leitura ou um comentário solto. Anotações antigas com motivo
+  // (critério de inclusão/exclusão) continuam editáveis como estavam.
+  let kind = ex ? (ex.field || (ex.code ? 'motivo' : 'comentario')) : (RD.lastKind || 'comentario');
+  const kinds = [...NOTE_FIELDS, ['comentario', 'Comentário']];
+  if (ex && ex.code) kinds.push(['motivo', 'Motivo de inclusão/exclusão']);
   const code = el('select', { 'aria-label': 'Critério' }, el('option', { value: '' }, 'Escolha o critério…'), S.rb.criteria.map(c => el('option', { value: c.id, title: c.full }, c.id + ' · ' + c.short)));
   code.value = ex ? ex.code : '';
   const critBox = el('label', { class: 'fl' }, el('span', null, 'Critério'), code);
-  const kindSeg = el('div');
-  const drawKind = () => { put(kindSeg, seg([['comentario', 'Comentário'], ['motivo', 'Motivo de inclusão/exclusão']], () => kind, v => { kind = v; drawKind(); })); critBox.hidden = kind !== 'motivo'; };
+  const kindSeg = el('div', { class: 'fpick' });
+  const drawKind = () => {
+    put(kindSeg, el('span', { class: 'fl' }, 'Guardar em'), seg(kinds, () => kind, v => { kind = v; drawKind(); }));
+    critBox.hidden = kind !== 'motivo';
+    ta.placeholder = t(FIELD_LABEL[kind] ? (init.quote ? 'Nota (opcional)…' : 'Nota…') : init.quote ? 'Comentário (opcional)…' : 'Comentário…');
+  };
   drawKind();
   const save = el('button', { class: 'btn pri sm', type: 'button' }, ex ? 'Salvar' : 'Salvar anotação');
   const go = async () => {
     if (kind === 'motivo' && !code.value) { toast('Escolha o critério do motivo.', true); code.focus(); return; }
-    if (kind === 'comentario') code.value = '';
+    const field = FIELD_LABEL[kind] ? kind : '', codeV = kind === 'motivo' ? code.value : '';
     save.disabled = true;
     try {
       if (ex) {
-        const r = await api('/api/annotations/' + ex.id, { method: 'PUT', body: { note: ta.value, code: code.value } });
+        const r = await api('/api/annotations/' + ex.id, { method: 'PUT', body: { note: ta.value, code: codeV, field } });
         RD.notes = RD.notes.map(n => n.id === ex.id ? r.annotation : n); toast('Anotação atualizada.');
       } else {
-        const r = await api('/api/articles/' + RD.a.id + '/annotations', { method: 'POST', body: { page: init.page, quote: init.quote, rects: init.rects, note: ta.value, code: code.value, stage: S.stage, as: acting() ? S.targetId : undefined } });
+        RD.lastKind = kind;
+        const r = await api('/api/articles/' + RD.a.id + '/annotations', { method: 'POST', body: { page: init.page, quote: init.quote, rects: init.rects, note: ta.value, code: codeV, field, stage: S.stage, as: acting() ? S.targetId : undefined } });
         RD.notes.push(r.annotation); RD.a.notes = RD.notes.length; toast('Anotação salva.');
       }
       closeNoteForm(); renderNotes(); refreshCard(RD.a);

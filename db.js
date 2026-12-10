@@ -148,6 +148,25 @@ CREATE TABLE IF NOT EXISTS annotations(
   edited_at TEXT
 );
 CREATE INDEX IF NOT EXISTS annotations_article ON annotations(article_id, stage);
+-- Ficha de leitura do texto completo: um texto por pessoa, artigo, etapa e campo (objetivo, metodologia...).
+CREATE TABLE IF NOT EXISTS article_fields(
+  article_id INTEGER NOT NULL REFERENCES articles(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  stage INTEGER NOT NULL,
+  field TEXT NOT NULL,
+  text TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(article_id, user_id, stage, field)
+);
+-- Quem triou cada etapa encerrada e quem fez o desempate nela, guardado ao iniciar a etapa seguinte:
+-- mudar o papel depois (ex.: o revisor de desempate passa a ler o texto completo) não muda o resultado já fechado.
+CREATE TABLE IF NOT EXISTS stage_roles(
+  review_id INTEGER NOT NULL REFERENCES reviews(id),
+  stage INTEGER NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  tiebreaker INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(review_id, stage, user_id)
+);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY,
@@ -286,6 +305,17 @@ if (!columns('decisions').includes('stage')) {
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 db.exec('PRAGMA foreign_keys=ON');
+// Anotação ligada a um campo da ficha de leitura (vazio = comentário ou motivo, como antes).
+if (!columns('annotations').includes('field')) db.exec("ALTER TABLE annotations ADD COLUMN field TEXT NOT NULL DEFAULT ''");
+// Revisões que já passaram da etapa 1 antes de os papéis serem guardados por etapa: guarda os de agora,
+// que são os que valeram até aqui, para cada etapa encerrada.
+for (const r of db.prepare('SELECT id, stage FROM reviews WHERE stage > 1').all()) {
+  for (let s = 1; s < r.stage; s++) {
+    if (db.prepare('SELECT 1 FROM stage_roles WHERE review_id=? AND stage=?').get(r.id, s)) continue;
+    db.prepare(`INSERT INTO stage_roles(review_id,stage,user_id,tiebreaker) SELECT m.review_id,?,m.user_id,m.tiebreaker FROM members m JOIN users u ON u.id=m.user_id
+      WHERE m.review_id=? AND u.active=1 AND (m.role='reviewer' OR (m.role='admin' AND m.screens=1))`).run(s, r.id);
+  }
+}
 
 // Carga inicial: admin master sempre; a revisão importada do Rayyan, se seed/seed.json existir. Só roda uma vez.
 async function seedIfEmpty(log = console.log) {

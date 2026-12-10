@@ -187,7 +187,7 @@ const EN = {
   '{nome} saiu da revisão.': '{nome} left the review.', ' (conta desativada)': ' (account disabled)', 'ex.: maria.silva': 'e.g.: maria.silva',
   'Usuário: {u}': 'Username: {u}', 'Senha inicial: {p}': 'Initial password: {p}', 'Anote agora e envie à pessoa. No primeiro acesso, ela terá de criar uma senha própria.': 'Write it down now and send it to the person. On first sign-in, they will have to create their own password.',
   'Pessoa adicionada.': 'Person added.', 'Adicionar': 'Add', 'Papel': 'Role', 'Decisões': 'Decisions', 'Comentários': 'Comments',
-  'Administradores gerenciam a revisão e, se marcado, também fazem triagem. Revisores de desempate decidem só os conflitos. Visualizadores acompanham tudo sem alterar nada.': 'Administrators manage the review and, if checked, also screen. Tiebreak reviewers decide only the conflicts. Viewers follow everything without changing anything.',
+  'Administradores gerenciam a revisão e, se marcado, também fazem triagem. Revisores de desempate decidem só os conflitos da etapa 1 (título e resumo); no texto completo, leem e decidem como os demais revisores, e o que fizeram na etapa 1 não muda. Visualizadores acompanham tudo sem alterar nada.': 'Administrators manage the review and, if checked, also screen. Tiebreak reviewers decide only the conflicts of stage 1 (title and abstract); in the full text they read and decide like the other reviewers, and what they did in stage 1 does not change. Viewers follow everything without changing anything.',
   'Adicionar pessoa': 'Add person', 'A pessoa ainda não tem conta? Crie aqui': 'No account yet? Create one here', 'Nome completo': 'Full name', 'Senha inicial': 'Initial password',
   'Criar sem chaves de API?': 'Create without API keys?', 'Nenhuma chave foi informada e o servidor também não tem chaves configuradas.': 'No key was entered and the server has none configured either.',
   'Os resumos que faltarem nos arquivos .bib ainda serão buscados pelo DOI, mas com os limites públicos de cada base, que são bem menores. Em revisões grandes, parte dos resumos pode não chegar e terá de ser buscada de novo depois.': 'Abstracts missing from the .bib files will still be looked up by DOI, but under each database’s public limits, which are much lower. In large reviews, some abstracts may not arrive and will have to be fetched again later.',
@@ -628,6 +628,24 @@ const EN = {
   'O modelo recusou o pedido. Tente outro modelo.': 'The model refused the request. Try another model.',
   'A resposta ficou grande demais e foi cortada. Tente um modelo maior.': 'The response was too long and got cut off. Try a larger model.',
   'A IA devolveu uma resposta que não é JSON válido. Tente de novo ou use outro modelo.': 'The AI returned a response that is not valid JSON. Try again or use another model.',
+  // texto completo sem desempate e ficha de leitura
+  'Divergente (decidir em colegiado)': 'Divergent (decide as a group)', 'Desempate (etapa 1)': 'Tiebreak (stage 1)',
+  'Leitura do texto completo pelos revisores': 'Full-text reading by the reviewers',
+  'Libera quando todos os revisores decidirem. Antes disso, cada revisor vê só as próprias decisões.': 'Available once every reviewer has decided. Until then, each reviewer sees only their own decisions.',
+  'Decidir os talvez e as divergências em colegiado': 'Decide the maybes and divergences as a group',
+  'Nenhum artigo ficou em dúvida ou com divergência.': 'No article was left undecided or divergent.', 'Nenhum artigo em dúvida ou com divergência até agora.': 'No undecided or divergent articles so far.',
+  'artigo em dúvida ou com divergência': 'undecided or divergent article', 'artigos em dúvida ou com divergência': 'undecided or divergent articles',
+  'artigo em dúvida ou com divergência aguarda': 'undecided or divergent article awaits', 'artigos em dúvida ou com divergência aguardam': 'undecided or divergent articles await',
+  'Leia o texto completo e escolha incluir, excluir ou talvez. Não precisa de motivo.': 'Read the full text and choose include, exclude or maybe. No reason needed.',
+  'Ficha de leitura': 'Reading sheet', 'Nome do paper': 'Paper title', 'Autores': 'Authors', 'ID LaTeX': 'LaTeX ID', 'Copiar': 'Copy',
+  'ID LaTeX copiado.': 'LaTeX ID copied.', 'Não foi possível copiar.': 'Could not copy.',
+  'Objetivo': 'Objective', 'Contribuições': 'Contributions', 'Dataset': 'Dataset', 'Metodologia': 'Methodology', 'Resultados': 'Results',
+  'Achados principais': 'Key findings', 'Discussão': 'Discussion', 'Limitações': 'Limitations',
+  'Escreva aqui ou marque um trecho no PDF…': 'Write here or mark a passage in the PDF…', 'trecho': 'passage', 'trechos': 'passages',
+  'Nada anotado.': 'Nothing noted.', '{campo}: salvo.': '{campo}: saved.', 'Guardar em': 'Save to', '(apagado)': '(cleared)',
+  'Nenhum comentário.': 'No comments.', 'Nenhum comentário nesta etapa.': 'No comments in this stage.',
+  'Selecione um trecho no PDF e escolha o campo da ficha, ou guarde como comentário. Sem trecho, use "Nota nesta página".': 'Select a passage in the PDF and choose the sheet field, or keep it as a comment. Without a passage, use "Note on this page".',
+  'Campo da ficha inválido.': 'Invalid sheet field.', 'Texto longo demais (máx. 20000 caracteres).': 'Text too long (max. 20000 characters).',
 };
 
 function t(s, vars) {

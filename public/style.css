@@ -674,6 +674,7 @@ main.wrap.wide{max-width:1680px}
 .mk.N{background:rgb(255 200 30 / .45)}
 .mk.I{background:rgb(127 166 227 / .55)}
 .mk.E{background:rgb(224 105 15 / .38)}
+.mk.F{background:rgb(70 185 130 / .4)}
 .mk.pend{background:rgb(255 200 30 / .28);outline:1.5px dashed #9a7400}
 .mk.flash{animation:mkflash 1.8s var(--ease)}
 @keyframes mkflash{0%,55%{outline:3px solid #1b2430;outline-offset:2px}100%{outline:3px solid transparent;outline-offset:2px}}
@@ -689,12 +690,12 @@ main.wrap.wide{max-width:1680px}
 .nt{--k:#c99a00;position:relative;padding:10px 0 10px 14px;border-top:1px solid var(--line)}
 .nt:first-child{border-top:0}
 .nt::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:3px;background:var(--k)}
-.nt.I{--k:var(--inc)} .nt.E{--k:var(--exc)}
+.nt.I{--k:var(--inc)} .nt.E{--k:var(--exc)} .nt.F{--k:#2e9b6a}
 .nt .nh,.nform .nh{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12.5px;color:var(--ink2)}
 .nt .who b{color:var(--ink);font-weight:700}
 .pgn{font:inherit;font-weight:700;font-size:12.5px;cursor:pointer;border:1px solid var(--line-2);background:var(--surface);color:var(--ink);border-radius:999px;padding:1px 10px;min-height:26px}
 .pgn:hover{border-color:var(--ink)}
-.ncrit{font-weight:700} .ncrit.I{color:var(--inc)} .ncrit.E{color:var(--exc)}
+.ncrit{font-weight:700} .ncrit.I{color:var(--inc)} .ncrit.E{color:var(--exc)} .ncrit.F{color:#2e8a5f}
 .nt blockquote,.nform blockquote{margin:6px 0 0;padding:0;font:italic 400 14px/1.5 var(--read);color:var(--ink);display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
 .nt blockquote{cursor:pointer}
 .nt .txt{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;font-size:14px}
@@ -711,6 +712,21 @@ main.wrap.wide{max-width:1680px}
 .ntexp{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .ntexp .meta{flex-basis:100%;font-size:12.5px}
 .nform .seg{flex-wrap:wrap}
+/* ficha de leitura (texto completo) */
+.notesec h3.sub{margin:14px 0 6px}
+.ficha{display:flex;flex-direction:column;gap:10px}
+.fmetas{display:flex;flex-direction:column;gap:8px;padding:10px 12px;background:var(--soft);border-radius:12px 4px 12px 4px}
+.fmeta .fval{font-size:14px;color:var(--ink);overflow-wrap:anywhere}
+.fmeta code{font-size:12.5px;user-select:all;margin-right:10px}
+.ffld{border-top:1px solid var(--line);padding-top:8px}
+.ffld .fhd{display:flex;align-items:baseline;gap:8px}
+.ffld h4{margin:0 0 4px;font-size:14px;color:var(--ink)}
+.ffld .ftxt{width:100%;min-height:52px;max-height:320px;field-sizing:content;resize:vertical}
+.ffld > .txt,.ffld .foth .txt{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+.ffld .foth{margin-top:6px;padding-left:10px;border-left:2px solid var(--line-2)}
+.ffld .foth .who{font-size:12.5px;color:var(--ink2)}
+.ffld .foth .who b{color:var(--ink)}
+.fpick{display:flex;flex-direction:column;gap:4px}
 .fl{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--ink2)}
 .irow.pdfmatch{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,340px);gap:12px;align-items:center;cursor:default}
 .irow.pdfmatch select{width:100%}
