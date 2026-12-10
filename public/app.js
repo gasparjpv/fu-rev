@@ -266,7 +266,7 @@ const R = (p = '') => '/api/reviews/' + S.rid + p;
 const roleLabel = () => roleLabelOf(me());
 const roleLabelOf = (m) => {
   if (!m.role) return 'Admin master';
-  if (m.role === 'reviewer') return m.tiebreaker ? 'Revisor de desempate' : 'Revisor';
+  if (m.role === 'reviewer') return m.tbRole || m.tiebreaker ? 'Revisor de desempate' : 'Revisor';
   if (m.role === 'admin') return m.canScreen ? 'Administrador e revisor' : 'Administrador';
   return ROLE[m.role];
 };
@@ -609,7 +609,7 @@ function viewHome(main) {
     return;
   }
   main.append(el('div', { class: 'rgrid' }, list.map(r => {
-    const role = r.role ? (r.role === 'reviewer' && r.tiebreaker ? 'Revisor de desempate' : ROLE[r.role]) : 'Admin master';
+    const role = r.role ? (r.role === 'reviewer' && (r.tbRole || r.tiebreaker) ? 'Revisor de desempate' : ROLE[r.role]) : 'Admin master';
     const pct = r.screens && r.articles && r.done != null ? r.done / r.articles * 100 : null;
     const canDelete = r.role === 'admin' || S.user.master;
     return el('div', { class: 'rcard' },
@@ -1042,8 +1042,7 @@ function manualRole() {
   const m = me();
   if (m.canAdmin) return 'admin';
   if (m.role === 'viewer') return 'viewer';
-  const u = S.rb.members.find(x => x.id === S.user.id);
-  return u && u.tiebreaker ? 'tiebreaker' : 'reviewer';
+  return m.tbRole || m.tiebreaker ? 'tiebreaker' : 'reviewer';
 }
 function viewManual(main) {
   const M = MANUAL[LANG] || MANUAL['pt-BR'], U = M.ui;

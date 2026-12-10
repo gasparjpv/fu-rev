@@ -3,6 +3,13 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.5.6] — 2026-12-10
+
+- **Papel de quem desempata:** no texto completo (sem fila de desempate), o "Ver como" do administrador, o manual
+  ("você" na tabela de papéis), o nome no topo e a lista de revisões mostravam "Revisor" para quem desempata. Agora
+  mostram "Revisor de desempate" em todas as etapas. O manual marcava o papel de quem estava logado, e não o da pessoa
+  escolhida em "Ver como". A API passa a mandar `tbRole` (o papel), separado de `tiebreaker` (trabalha na fila).
+
 ## [1.5.5] — 2026-12-10
 
 - Etapas: espaço entre a lista de etapas e o painel do fluxograma PRISMA, igual ao espaço entre as etapas.
@@ -166,3 +173,4 @@ Primeira versão estável.
 | 2026-12-10 | 1.5.2 | 04fe3556ff | manual da criação da revisão e dos protocolos |
 | 2026-12-10 | 1.5.3 | 0f96154e0d | fluxograma PRISMA 2020 (SVG, PNG, TikZ e kit LaTeX) |
 | — | 1.5.4 | — | só scripts de backup no servidor; a imagem não muda |
+| 2026-12-10 | 1.5.5 | b8432dd6cf | espaço entre as etapas e o fluxograma PRISMA |

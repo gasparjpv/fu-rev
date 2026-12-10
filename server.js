@@ -141,7 +141,7 @@ function access(user, rid) {
   const role = m ? m.role : null;
   const canAdmin = !!user.master || role === 'admin';
   const canScreen = !!m && (role === 'reviewer' || (role === 'admin' && !!m.screens));
-  return { r, m, role, canAdmin, canScreen, tiebreaker: !!(m && m.tiebreaker && canScreen && r.stage === QUEUE_STAGE), seesAll: canAdmin || role === 'viewer' || !!r.published || r.stage >= SYNTH };
+  return { r, m, role, canAdmin, canScreen, tiebreaker: !!(m && m.tiebreaker && canScreen && r.stage === QUEUE_STAGE), tbRole: !!(m && m.tiebreaker && canScreen), seesAll: canAdmin || role === 'viewer' || !!r.published || r.stage >= SYNTH };
 }
 const needAdmin = (ax) => { if (!ax.canAdmin) throw new HttpError(403, 'Acesso restrito ao administrador desta revisão.'); };
 
@@ -430,7 +430,7 @@ function reviewSummary(user, r) {
   const screens = !!m && (m.role === 'reviewer' || (m.role === 'admin' && !!m.screens));
   const done = screens && r.stage !== SYNTH ? db.prepare('SELECT d.article_id FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.user_id=? AND d.stage=?').all(r.id, user.id, r.stage).filter(d => !members || members.has(d.article_id)).length : null;
   const people = db.prepare('SELECT COUNT(*) n FROM members m JOIN users u ON u.id=m.user_id WHERE m.review_id=? AND u.active=1').get(r.id).n;
-  return { id: r.id, name: r.name, description: r.description, published: !!r.published, stage: r.stage, created_at: r.created_at, role: m ? m.role : null, tiebreaker: !!(m && m.tiebreaker && r.stage === QUEUE_STAGE), screens, articles: n, done, people, pending: pendingOf(access(user, r.id), user).total };
+  return { id: r.id, name: r.name, description: r.description, published: !!r.published, stage: r.stage, created_at: r.created_at, role: m ? m.role : null, tiebreaker: !!(m && m.tiebreaker && r.stage === QUEUE_STAGE), tbRole: !!(m && m.tiebreaker), screens, articles: n, done, people, pending: pendingOf(access(user, r.id), user).total };
 }
 function listReviews(user) {
   const rows = user.master ? db.prepare('SELECT * FROM reviews ORDER BY id DESC').all()
@@ -648,7 +648,7 @@ route('GET', `/api/reviews/${ID}`, { auth: true }, (c) => {
     review: { id: r.id, name: r.name, description: r.description, published: !!r.published, created_at: r.created_at, stage: r.stage },
     stages: Array.from({ length: r.stage }, (_, i) => ({ num: i + 1, articles: stageCount(r.id, i + 1), published: i + 1 < r.stage || !!r.published })),
     next: ax.canAdmin && r.stage < MAX_STAGE ? { num: r.stage + 1, articles: stageCount(r.id, r.stage + 1), tiebreaks: pendingTiebreaks(r.id, r.stage) } : null,
-    me: { role: ax.role, canAdmin: ax.canAdmin, canScreen: ax.canScreen, tiebreaker: ax.tiebreaker, canComment: ax.canScreen || ax.canAdmin },
+    me: { role: ax.role, canAdmin: ax.canAdmin, canScreen: ax.canScreen, tiebreaker: ax.tiebreaker, tbRole: ax.tbRole, canComment: ax.canScreen || ax.canAdmin },
     seesAll: ax.seesAll, criteria: criteriaOf(r.id), members: membersOf(r.id), screeners: screeners(r.id, r.stage).map(s => s.id),
   };
 });
