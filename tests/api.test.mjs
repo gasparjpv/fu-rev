@@ -418,6 +418,43 @@ test('nova revisão: chaves digitadas ou copiadas de outra revisão que a pessoa
   assert.equal((await j.req('DELETE', '/api/reviews/' + c.json.id, { confirm: 'Com chaves' })).status, 200);
 });
 
+test('IA: modelo e chave escolhidos na criação; só o admin vê e troca; protocolo valida o PDF', async () => {
+  const j = await as('joao'), d = await as('daniel');
+  const cat = (await d.req('GET', '/api/ai/catalog')).json.providers;
+  assert.deepEqual(cat.map(p => p.id), ['anthropic', 'openai', 'google']);
+  const SECRET = 'sk-teste-ia-1234567890';
+  assert.equal((await j.req('POST', '/api/reviews', { name: 'IA ruim', ai: { provider: 'openai', model: 'claude-opus-5-5' } })).status, 400);
+  const c = await j.req('POST', '/api/reviews', { name: 'Com IA', keys: { openai: SECRET }, ai: { provider: 'openai', model: 'gpt-6.2-sol' },
+    protocolUsage: { provider: 'openai', model: 'gpt-6.2-sol', input: 100, output: 10, usd: 0.0003, seconds: 4 } });
+  assert.equal(c.status, 200);
+  const RI = '/api/reviews/' + c.json.id;
+  const st = await j.req('GET', RI + '/ai');
+  assert.equal(st.json.config.provider, 'openai'); assert.equal(st.json.config.model, 'gpt-6.2-sol');
+  assert.equal(st.json.keys.find(k => k.provider === 'openai').hint, '•••7890');
+  assert.ok(!st.text.includes(SECRET), 'a chave não volta');
+  assert.ok(!(await j.req('GET', RI + '/apikeys')).json.keys.some(k => k.provider === 'openai'), 'chaves de IA fora do painel de resumos');
+  const log = (await j.req('GET', RI + '/log')).json;
+  assert.ok(JSON.stringify(log).includes('ia_protocolo') && JSON.stringify(log).includes('ia_config'), 'uso e escolha no log');
+  assert.equal((await d.req('GET', RI + '/ai')).status, 404, 'quem não é membro nem enxerga');
+  assert.equal((await d.req('GET', R1 + '/ai')).status, 403, 'revisor não abre a IA');
+  assert.equal((await j.req('PUT', RI + '/ai', { provider: 'google', model: 'gpt-6-luna' })).status, 400);
+  const up = await j.req('PUT', RI + '/ai', { provider: 'anthropic', model: 'claude-opus-5-5', key: 'chave-anthropic-abcd' });
+  assert.equal(up.status, 200); assert.equal(up.json.config.model, 'claude-opus-5-5');
+  assert.equal(up.json.keys.find(k => k.provider === 'anthropic').set, true);
+  assert.equal((await j.req('PUT', RI + '/ai', { provider: 'anthropic', model: 'claude-opus-5-5', removeKey: true })).json.keys.find(k => k.provider === 'anthropic').set, false);
+  // protocolo: nada importado ainda; PDF inválido é recusado antes de chamar a IA
+  assert.equal((await j.req('GET', RI + '/protocol')).json.protocol, null);
+  assert.equal((await j.req('PUT', RI + '/protocol', { data: { sections: {} } })).status, 404);
+  assert.equal((await j.req('PUT', RI + '/ai', { provider: 'openai', model: 'gpt-6-luna' })).status, 200);
+  const notPdf = await j.req('POST', RI + '/protocol', { name: 'x.pdf', data: Buffer.from('não sou pdf').toString('base64') });
+  assert.equal(notPdf.status, 400); assert.match(notPdf.json.error, /não é um PDF/);
+  assert.equal((await d.req('POST', R1 + '/protocol', { name: 'x.pdf', data: 'aGVsbG8=' })).status, 403);
+  assert.equal((await j.req('POST', '/api/ai/plan', { provider: 'openai', model: 'nada', data: 'aGVsbG8=' })).status, 400);
+  assert.equal((await j.req('POST', '/api/ai/plan', { provider: 'openai', model: 'gpt-6-luna', key: 'sk-1234567890', data: 'aGVsbG8=' })).status, 400);
+  assert.equal((await j.req('GET', '/api/ai/jobs/nao-existe')).status, 404);
+  assert.equal((await j.req('DELETE', RI, { confirm: 'Com IA' })).status, 200);
+});
+
 test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async () => {
   const j = await as('joao'), d = await as('daniel'), a = await as('artur');
   const rid = (await j.req('POST', '/api/reviews', { name: 'Etapas', screens: false, criteria: [{ kind: 'I', short: 'Adultos', full: '' }, { kind: 'E', short: 'Animais', full: '' }] })).json.id, R = '/api/reviews/' + rid;

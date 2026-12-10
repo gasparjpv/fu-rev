@@ -55,6 +55,17 @@ Quando um artigo não tem resumo, o administrador pode buscá-lo pelo DOI no pr�
 - **Chaves por revisão:** em **Configuração → Chaves de API para buscar resumos**, o administrador da revisão cadastra as chaves (OpenAlex, NCBI/PubMed, Semantic Scholar) e o e-mail de contato do Crossref. A tela explica cada uma e traz o link de onde obtê-la. Sem chave na revisão, vale a do servidor (`OPENALEX_API_KEY` etc.), se houver.
 - **Armazenamento:** cada valor é cifrado com AES-256-GCM, ligado à revisão e à base, e nunca volta ao navegador: a tela mostra só o final. A chave-mestra vem de `SECRET_KEY` ou, na falta dela, de `secret.key` no diretório de dados (criado com permissão 0600). Em produção, prefira `SECRET_KEY`, para que um backup do banco não leve junto a chave que o decifra. O log registra quem alterou quais chaves, nunca os valores.
 
+## Protocolos com IA
+
+A IA entra só para ler protocolos; ela copia o texto do documento e não escreve conteúdo novo.
+
+- **Escolha do modelo:** junto com a chave, o admin escolhe o fornecedor (Anthropic, OpenAI ou Google) e o modelo (econômico, intermediário ou topo de linha). A tela mostra o preço de cada modelo e o custo e o tempo de uma leitura: medidos para os modelos já testados com os PDFs de exemplo, estimados (preço oficial × tamanho típico) para os demais. Catálogo e preços ficam em `ai.js`.
+- **Protocolo de planejamento (na criação da revisão):** o PDF (por exemplo, a exportação do Parsifal) preenche nome, descrição e critérios de inclusão e exclusão, que a pessoa confere antes de criar. Nada é gravado antes de "Criar revisão".
+- **Protocolo PROSPERO (Configuração → Protocolo e IA):** o PDF completo vira a parte metodológica, distribuída pelos itens de Métodos do PRISMA 2020 e passada para o passado. Frases que só fazem sentido no protocolo ("will be reported in the final review", cronograma, emendas) aparecem como pontos para os autores, com uma sugestão que pode ser aplicada; o que falta fica entre colchetes. Tudo é editável. No kit LaTeX, vira `gerado/metodos.tex` (bloco azul-claro), e os autores do protocolo, com afiliação e ORCID, vão para o bloco de autoria.
+- **Prompts:** `templates/prompts/protocolo-*.md` (o texto depois da linha `---` é o prompt de sistema) e os esquemas JSON ao lado, impostos pela API de cada fornecedor.
+- **Chaves:** cifradas como as das bases de resumos. Sem chave na revisão, vale a do servidor (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`). O log registra modelo, tokens, custo e tempo de cada leitura.
+- A leitura do PROSPERO leva de 1 a 2 minutos: o servidor responde na hora e a tela acompanha o andamento, para não esbarrar no limite de tempo de proxies reversos.
+
 ## Primeiro acesso
 
 - Na primeira inicialização, o admin master é criado com `ADMIN_USER`/`ADMIN_PASSWORD`. Se existir `seed/seed.json`, nasce também a revisão importada do Rayyan, com os 557 artigos, decisões, códigos e comentários, e as contas `daniel` e `artur` (senhas geradas, mostradas nos logs uma vez).
@@ -98,7 +109,7 @@ Chaves de API cifradas com AES-256-GCM (chave-mestra em `SECRET_KEY` ou `data/se
 ## Testes
 
 ```bash
-node --test tests/*.mjs           # API (papéis, importação, duplicados, critérios, CSV, chaves de API, limites, PDFs, síntese), busca de resumos e exportação LaTeX
+node --test tests/*.mjs           # API (papéis, importação, duplicados, critérios, CSV, chaves de API, IA, limites, PDFs, síntese), IA (fornecedores simulados), busca de resumos e exportação LaTeX
 ```
 
 ## Versões, branches e deploys
@@ -117,5 +128,5 @@ A partir da **v1.0.0** a `main` é estável: cada commit nela corresponde a uma 
 ## Estrutura
 
 `server.js` API e arquivos estáticos · `db.js` banco, migrações, senhas e carga inicial · `bib.js` leitura de BibTeX · `dedup.js` detecção de duplicados ·
-`abstracts.js` busca de resumos · `apikeys.js` chaves de API · `pdfs.js` PDFs do texto completo · `latex.js` pacote LaTeX/Overleaf da síntese ·
-`templates/latex/` modelos de revista · `public/` interface · `seed/` dados do Rayyan e critérios · `tests/` testes.
+`abstracts.js` busca de resumos · `apikeys.js` chaves de API · `ai.js` leitura de protocolos com IA · `pdfs.js` PDFs do texto completo · `latex.js` pacote LaTeX/Overleaf da síntese ·
+`templates/latex/` modelos de revista · `templates/prompts/` prompts e esquemas da IA · `public/` interface · `seed/` dados do Rayyan e critérios · `tests/` testes.

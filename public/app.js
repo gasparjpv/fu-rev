@@ -31,7 +31,7 @@ const ACTION = {
   decisao: 'Decisão', comentario_criado: 'Comentário', comentario_editado: 'Comentário editado', comentario_removido: 'Comentário removido',
   importacao: 'Importação (Rayyan)', importacao_bib: 'Importação BibTeX', duplicado_marcado: 'Marcado como duplicado', duplicado_desfeito: 'Duplicado restaurado',
   nao_duplicado: 'Não são duplicados', publicacao: 'Publicação', despublicacao: 'Despublicação', revisao_criada: 'Revisão criada', revisao_alterada: 'Revisão alterada',
-  criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI', chaves_api: 'Chaves de API alteradas',
+  criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI', chaves_api: 'Chaves de API alteradas', ia_config: 'Modelo de IA escolhido', ia_protocolo: 'Protocolo lido com IA', protocolo_editado: 'Protocolo editado', protocolo_removido: 'Protocolo removido',
   usuario_alterado: 'Conta alterada', senha_redefinida: 'Senha redefinida',
   etapa_iniciada: 'Etapa iniciada', etapa_desfeita: 'Início de etapa desfeito', etapa_escolha: 'Escolha para a próxima etapa',
   pdf_anexado: 'PDF anexado', pdf_removido: 'PDF removido', pdfs_buscados: 'PDFs buscados em acesso aberto',
@@ -666,8 +666,14 @@ function viewNew(main) {
     try { ce.set((await api('/api/reviews/' + copy.value)).criteria); toast('Critérios copiados. Ajuste o que precisar.'); } catch (e) { toast(e.message, true); }
   });
   const kp = newKeysPanel();
+  const fromAi = (inp) => { inp.classList.add('ai'); inp.addEventListener('input', () => inp.classList.remove('ai'), { once: true }); };
+  const aip = newAiPanel({ keysFrom: () => kp.value().from, onPlan: (d) => {
+    if (d.title) { name.value = d.title; fromAi(name); }
+    if (d.description) { desc.value = d.description; fromAi(desc); }
+    if (d.criteria.length) { ce.set(d.criteria); ce.node.classList.add('ai'); }
+  } });
   const btn = el('button', { class: 'btn pri', type: 'button', onclick: async () => {
-    const k = kp.value();
+    const k = kp.value(), a = aip.value();
     if (!k.covered.length && !(await dialog('Criar sem chaves de API?', [
       el('p', null, 'Nenhuma chave foi informada e o servidor também não tem chaves configuradas.'),
       el('p', null, 'Os resumos que faltarem nos arquivos .bib ainda serão buscados pelo DOI, mas com os limites públicos de cada base, que são bem menores. Em revisões grandes, parte dos resumos pode não chegar e terá de ser buscada de novo depois.'),
@@ -675,13 +681,15 @@ function viewNew(main) {
       [{ label: 'Voltar e preencher', value: false }, { label: 'Criar sem chaves', value: true, cls: 'pri' }]))) { kp.focus(); return; }
     btn.disabled = true;
     try {
-      const r = await api('/api/reviews', { method: 'POST', body: { name: name.value, description: desc.value, screens: scr.checked, criteria: ce.get(), keys: k.keys, keysFrom: k.from || undefined } });
+      const r = await api('/api/reviews', { method: 'POST', body: { name: name.value, description: desc.value, screens: scr.checked, criteria: ce.get(),
+        keys: { ...k.keys, ...(a ? a.keys : {}) }, keysFrom: k.from || undefined, ai: a ? a.ai : undefined, protocolUsage: a && a.usage ? a.usage : undefined } });
       S.reviews = (await api('/api/reviews')).reviews;
       toast('Revisão criada.'); go('#/r/' + r.id + '/artigos');
     } catch (e) { toast(e.message, true); btn.disabled = false; }
   } }, 'Criar revisão');
   main.append(
     el('div', { class: 'pagehead' }, el('div', null, el('h2', null, 'Nova revisão'), el('p', null, 'Você fica como administrador desta revisão e pode incluir outras pessoas depois.'))),
+    aip.node,
     el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Sobre a revisão'),
       el('div', { class: 'stack-form' }, field('Nome', name), field('Descrição', desc, 'Opcional. Aparece na lista de revisões.'),
         el('label', { class: 'chk', for: 'nscr' }, scr, 'Também vou fazer a triagem (minhas decisões contam no consenso)'))),
@@ -736,6 +744,262 @@ function newKeysPanel() {
       return { keys, from, covered: [...covered] };
     },
   };
+}
+
+/* ---------- IA: escolha do modelo e importação de protocolos ---------- */
+const TIER = { economico: 'Econômico', intermediario: 'Intermediário', topo: 'Topo de linha' };
+const AI_NAMES = { anthropic: 'Anthropic (Claude)', openai: 'OpenAI (GPT)', google: 'Google (Gemini)' };
+const PROT_SECTIONS = [['rationale', 'Justificativa'], ['objectives', 'Objetivos'], ['eligibility', 'Critérios de elegibilidade'], ['information_sources', 'Fontes de informação'],
+  ['search_strategy', 'Estratégia de busca'], ['selection_process', 'Processo de seleção'], ['data_collection', 'Coleta de dados'], ['data_items', 'Itens de dados'],
+  ['outcomes', 'Desfechos'], ['risk_of_bias', 'Risco de viés dos estudos'], ['effect_measures', 'Medidas de efeito'], ['synthesis', 'Métodos de síntese'],
+  ['reporting_bias', 'Viés de relato'], ['certainty', 'Certeza da evidência'], ['registration', 'Registro e protocolo'], ['support', 'Financiamento'],
+  ['competing_interests', 'Conflitos de interesse'], ['other', 'Outras informações']];
+const usdFmt = (v) => 'US$ ' + Number(v).toLocaleString(LANG, { minimumFractionDigits: v < 0.1 ? 3 : 2, maximumFractionDigits: v < 0.1 ? 3 : 2 });
+const priceFmt = (v) => Number(v).toLocaleString(LANG, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const secsFmt = (s) => s < 90 ? t('{s} s', { s: Math.round(s) }) : t('{m} min', { m: (s / 60).toLocaleString(LANG, { maximumFractionDigits: 1 }) });
+const modelName = (providers, p, m) => { const P = providers.find(x => x.id === p); const M = P && P.models.find(x => x.id === m); return M ? M.name : m; };
+function aiTaskLine(label, x) {
+  return el('li', null, el('span', { class: 'tl' }, label),
+    x.tested ? el('span', null, usdFmt(x.usd), ' · ', secsFmt(x.s), x.notes ? t(' · {n} notas para os autores', { n: x.notes }) : '', ' ', el('span', { class: 'chip ok' }, 'medido'))
+      : el('span', null, t('≈ {v}', { v: usdFmt(x.usd) }), ' ', el('span', { class: 'chip' }, 'estimado, não testado')));
+}
+// Fornecedor, modelo (com custo e desempenho de cada um) e chave. opts: {providers, provider, model, keys: {p: {set, hint, server}}, onChange}
+let aiSeq = 0;
+function aiPicker(opts) {
+  const uid = ++aiSeq;
+  let provider = opts.provider && opts.providers.some(p => p.id === opts.provider) ? opts.provider : opts.providers[0].id;
+  const chosen = {}; if (opts.model) chosen[provider] = opts.model;
+  const keyIn = el('input', { type: 'password', id: 'aikey-' + uid, autocomplete: 'new-password', 'data-1p-ignore': '', 'data-lpignore': 'true', spellcheck: 'false', autocapitalize: 'none', maxlength: '200' });
+  keyIn.addEventListener('input', () => opts.onChange && opts.onChange());
+  const node = el('div', { class: 'aipick' });
+  const draw = () => {
+    const P = opts.providers.find(p => p.id === provider);
+    if (!P.models.some(m => m.id === chosen[provider])) chosen[provider] = P.models[0].id;
+    const ks = (opts.keys || {})[provider] || { server: P.server };
+    keyIn.placeholder = t(ks.set || ks.server ? 'Nova chave, para trocar' : 'Cole a chave aqui');
+    const prov = el('div', { class: 'seg', role: 'group', 'aria-label': 'Fornecedor de IA' }, opts.providers.map(p => el('button', { type: 'button', 'aria-pressed': String(p.id === provider),
+      onclick: () => { if (p.id === provider) return; provider = p.id; keyIn.value = ''; draw(); opts.onChange && opts.onChange(); } }, p.name)));
+    const cards = el('div', { class: 'aimodels', role: 'radiogroup', 'aria-label': 'Modelo' }, P.models.map(m => {
+      const id = 'aim-' + uid + '-' + m.id.replace(/[^a-z0-9]/gi, '');
+      const r = el('input', { type: 'radio', name: 'aim-' + uid, id, value: m.id }); r.checked = m.id === chosen[provider];
+      r.addEventListener('change', () => { chosen[provider] = m.id; draw(); opts.onChange && opts.onChange(); node.querySelector('#' + id).focus(); });
+      return el('label', { class: 'aimodel' + (r.checked ? ' on' : ''), for: id }, r,
+        el('span', { class: 'aimhead' }, el('b', null, m.name), el('span', { class: 'tier ' + m.tier }, TIER[m.tier])),
+        el('span', { class: 'meta' }, t('{a} / {b} US$ por milhão de tokens (entrada / saída)', { a: priceFmt(m.price[0]), b: priceFmt(m.price[1]) })),
+        el('ul', { class: 'aitasks' }, aiTaskLine('Planejamento', m.tasks.planejamento), aiTaskLine('PROSPERO', m.tasks.prospero)),
+        m.verdict ? el('span', { class: 'verdict' }, m.verdict) : null);
+    }));
+    const stat = ks.set ? t('Configurada: {h}.', { h: ks.hint }) : ks.server ? t('O servidor já tem uma; só preencha para usar outra.') : '';
+    put(node, prov,
+      el('p', { class: 'meta' }, 'Custo de uma leitura com os PDFs de exemplo do projeto (planejamento de 8 páginas; PROSPERO completo de 14). "Estimado" usa o preço oficial e o tamanho típico da resposta; o desempenho real só se conhece testando.'),
+      cards,
+      el('div', { class: 'fld' }, el('label', { for: keyIn.id }, t('Chave de API de {p}', { p: P.name })),
+        el('form', { class: 'keyform', autocomplete: 'off', onsubmit: (e) => e.preventDefault() }, keyIn),
+        el('small', null, stat ? stat + ' ' : '', el('a', { href: P.keyUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Onde obter a chave'), ' · ',
+          el('a', { href: P.pricing, target: '_blank', rel: 'noopener noreferrer' }, 'Preços oficiais'))));
+  };
+  draw();
+  return {
+    node,
+    value: () => ({ provider, model: chosen[provider], key: keyIn.value.trim() }),
+    hasKey: () => { const ks = (opts.keys || {})[provider] || {}; const P = opts.providers.find(p => p.id === provider); return !!keyIn.value.trim() || !!ks.set || !!ks.server || !!P.server; },
+    clearKey: () => { keyIn.value = ''; },
+  };
+}
+// Envia o PDF e acompanha a leitura (o servidor responde na hora com o número da tarefa; a IA leva de segundos a minutos).
+async function runAiJob(path, body, onTick) {
+  const { job } = await api(path, { method: 'POST', body });
+  for (;;) {
+    await new Promise(r => setTimeout(r, 2000));
+    const j = await api('/api/ai/jobs/' + job);
+    if (j.state === 'error') throw new Error(t(j.error));
+    if (j.state === 'done') return j.result;
+    if (onTick) onTick(j.seconds);
+  }
+}
+const MAX_PROTOCOL_MB = 32;
+function pickPdf(onFile) {
+  const inp = el('input', { type: 'file', accept: 'application/pdf,.pdf', class: 'sr' });
+  inp.addEventListener('change', () => { const f = inp.files[0]; inp.value = ''; if (!f) return; if (f.size > MAX_PROTOCOL_MB * 1048576) { toast(t('PDF maior que {n} MB.', { n: MAX_PROTOCOL_MB }), true); return; } onFile(f); });
+  return inp;
+}
+
+// Tela de nova revisão: protocolo de planejamento preenche nome, descrição e critérios; a IA escolhida fica guardada na revisão.
+function newAiPanel({ onPlan, keysFrom }) {
+  const node = el('div', { class: 'panel' });
+  let picker = null, touched = false, usage = null;
+  const status = el('div', { class: 'aistatus', role: 'status' });
+  const btn = el('button', { class: 'btn', type: 'button' }, 'Ler protocolo de planejamento (PDF)');
+  const file = pickPdf(async (f) => {
+    const v = picker.value();
+    if (!picker.hasKey()) { toast(t('Informe a chave de API de {p}.', { p: AI_NAMES[v.provider] }), true); return; }
+    btn.disabled = true; touched = true;
+    put(status, el('p', { class: 'meta' }, t('Lendo {f}…', { f: f.name })));
+    try {
+      const r = await runAiJob('/api/ai/plan', { name: f.name, data: await fileB64(f), provider: v.provider, model: v.model, key: v.key || undefined, keysFrom: keysFrom() || undefined },
+        (s) => put(status, el('p', { class: 'meta' }, t('Lendo {f}… {s} s', { f: f.name, s }))));
+      usage = r.usage; onPlan(r.data);
+      const nI = r.data.criteria.filter(c => c.kind === 'I').length, nE = r.data.criteria.length - nI;
+      put(status, el('p', { class: 'okmsg' }, t('Lido em {s} por {m}, custo {u}. {i} critérios de inclusão e {e} de exclusão. Confira tudo antes de criar: a faixa azul marca o que veio da IA.',
+        { s: secsFmt(r.usage.seconds), m: modelName(providers, r.usage.provider, r.usage.model), u: usdFmt(r.usage.usd), i: nI, e: nE })));
+    } catch (e) { put(status, el('p', { class: 'err' }, e.message)); }
+    btn.disabled = false;
+  });
+  btn.addEventListener('click', () => file.click());
+  let providers = [];
+  api('/api/ai/catalog').then(r => {
+    providers = r.providers;
+    picker = aiPicker({ providers, onChange: () => { touched = true; } });
+    put(node, el('h2', { class: 'sec' }, 'Protocolo com IA'),
+      el('p', null, 'Opcional. Envie o PDF do protocolo de planejamento (por exemplo, a exportação do Parsifal) e a IA preenche o nome, a descrição e os critérios abaixo, copiando o texto do documento. O modelo e a chave escolhidos aqui ficam guardados na revisão e servem depois para ler o protocolo PROSPERO, em Configuração.'),
+      picker.node, el('div', { class: 'row' }, btn, file), status);
+  }).catch(e => put(node, el('h2', { class: 'sec' }, 'Protocolo com IA'), el('p', { class: 'err' }, e.message)));
+  put(node, el('h2', { class: 'sec' }, 'Protocolo com IA'), el('p', { class: 'meta' }, 'Carregando…'));
+  return {
+    node,
+    // Só grava a IA na revisão se a pessoa mexeu no painel (escolheu, colou a chave ou leu um protocolo).
+    value: () => {
+      if (!picker || !(touched || picker.value().key)) return null;
+      const v = picker.value();
+      return { ai: { provider: v.provider, model: v.model }, keys: v.key ? { [v.provider]: v.key } : {}, usage };
+    },
+  };
+}
+
+// Configuração → Protocolo e IA.
+async function drawAi(box) {
+  let st, pr;
+  try { [st, pr] = await Promise.all([api(R('/ai')), api(R('/protocol'))]); }
+  catch (e) { put(box, el('h2', { class: 'sec' }, 'Protocolo e IA'), el('p', { class: 'err' }, e.message)); return; }
+  const keys = Object.fromEntries(st.keys.map(k => [k.provider, k]));
+  const picker = aiPicker({ providers: st.providers, provider: st.config && st.config.provider, model: st.config && st.config.model, keys });
+  const saveAi = async (body, msg) => {
+    try { await api(R('/ai'), { method: 'PUT', body }); toast(msg); drawAi(box); } catch (e) { toast(e.message, true); }
+  };
+  const curKey = () => keys[picker.value().provider] || {};
+  const aiPart = el('div', null, el('h3', { class: 'sub' }, 'Modelo de IA'),
+    el('p', { class: 'meta' }, st.config ? t('Em uso: {m}, de {p}. Escolhido por {n} em {d}.', { m: modelName(st.providers, st.config.provider, st.config.model), p: AI_NAMES[st.config.provider], n: st.config.updated_by || '—', d: fmt(st.config.updated_at) })
+      : 'Nenhum modelo escolhido ainda.'),
+    picker.node,
+    el('div', { class: 'row' }, el('button', { class: 'btn pri', type: 'button', onclick: () => { const v = picker.value(); saveAi({ provider: v.provider, model: v.model, key: v.key || undefined }, v.key ? 'Chave e modelo salvos.' : 'Modelo salvo.'); } }, 'Salvar escolha'),
+      el('button', { class: 'btn quiet', type: 'button', onclick: async () => {
+        const v = picker.value();
+        if (!curKey().set) { toast('Esta revisão não tem chave guardada deste fornecedor.', true); return; }
+        if (await confirmDlg(t('Remover a chave de {p}', { p: AI_NAMES[v.provider] }), 'A chave é apagada do servidor. A leitura de protocolos passa a usar a chave do servidor, se houver.', 'Remover')) saveAi({ provider: v.provider, model: v.model, removeKey: true }, 'Chave removida.');
+      } }, 'Remover chave')));
+  put(box, el('h2', { class: 'sec' }, 'Protocolo e IA'),
+    el('p', null, 'O protocolo completo submetido ao PROSPERO vira a parte metodológica do artigo: a IA distribui o texto pelos itens de Métodos do PRISMA 2020, passa para o passado e aponta as frases que só fazem sentido no protocolo. Você revisa aqui, e o resultado vai para o kit LaTeX como gerado/metodos.tex, com os autores, ORCID e afiliações no bloco de autoria.'),
+    aiPart, el('h3', { class: 'sub' }, 'Protocolo PROSPERO'), protocolPart(box, pr.protocol, st));
+}
+
+function protocolPart(box, prot, st) {
+  const wrap = el('div', { class: 'protwrap' });
+  const status = el('div', { class: 'aistatus', role: 'status' });
+  const upBtn = el('button', { class: prot ? 'btn' : 'btn pri', type: 'button' }, prot ? 'Ler outro PDF' : 'Ler protocolo PROSPERO (PDF)');
+  const file = pickPdf(async (f) => {
+    if (!st.config) { toast('Escolha e salve o modelo de IA antes.', true); return; }
+    if (prot && !(await confirmDlg('Ler outro protocolo', 'O texto atual, com as suas edições, é substituído pelo novo.', 'Ler e substituir'))) return;
+    upBtn.disabled = true;
+    const m = modelName(st.providers, st.config.provider, st.config.model);
+    put(status, el('p', { class: 'meta' }, t('Lendo {f} com {m}… costuma levar de 1 a 2 minutos.', { f: f.name, m })));
+    try {
+      await runAiJob(R('/protocol'), { name: f.name, data: await fileB64(f) }, (s) => put(status, el('p', { class: 'meta' }, t('Lendo {f} com {m}… {s} s (costuma levar de 1 a 2 minutos).', { f: f.name, m, s }))));
+      toast('Protocolo lido.'); drawAi(box);
+    } catch (e) { put(status, el('p', { class: 'err' }, e.message)); upBtn.disabled = false; }
+  });
+  upBtn.addEventListener('click', () => file.click());
+  if (!prot) {
+    put(wrap, el('p', { class: 'meta' }, st.config ? 'Ainda não há protocolo. Envie o PDF completo do protocolo (o mesmo submetido ao PROSPERO).' : 'Escolha e salve o modelo de IA acima; depois envie o PDF completo do protocolo.'),
+      el('div', { class: 'row' }, upBtn, file), status);
+    return wrap;
+  }
+  const data = JSON.parse(JSON.stringify(prot.data));
+  let dirty = false;
+  const saveBtn = el('button', { class: 'btn pri', type: 'button', disabled: true }, 'Salvar protocolo');
+  const mark = () => { dirty = true; saveBtn.disabled = false; };
+  saveBtn.addEventListener('click', async () => {
+    try { await api(R('/protocol'), { method: 'PUT', body: { data } }); toast('Protocolo salvo.'); drawAi(box); } catch (e) { toast(e.message, true); }
+  });
+  const u = prot.usage || {};
+  const facts = el('p', { class: 'meta' }, t('{f}, lido por {m} em {s}, custo {c}. Última alteração: {n}, {d}.', {
+    f: prot.file_name, m: modelName(st.providers, prot.provider, prot.model), s: secsFmt(u.seconds || 0), c: usdFmt(u.usd || 0), n: prot.updated_by || '—', d: fmt(prot.updated_at) }));
+  const secBox = el('div', { class: 'protsecs' });
+  const drawSecs = () => put(secBox, PROT_SECTIONS.map(([k, title]) => sectionEditor(k, title, data.sections[k] || [], mark)));
+  // Notas: frases do protocolo que pedem decisão dos autores, com a sugestão da IA (editável).
+  const notesBox = el('div', { class: 'protnotes' });
+  const drawNotes = () => {
+    if (!data.notes.length) { put(notesBox, el('p', { class: 'meta' }, 'Nenhum ponto pendente.')); return; }
+    put(notesBox, el('p', { class: 'meta' }, 'Frases que só fazem sentido no protocolo. "Aplicar" troca o trecho pela sugestão; o que estiver entre colchetes os autores completam. As pendentes também vão como comentário no topo do metodos.tex.'),
+      data.notes.map((n, i) => {
+        const sug = el('textarea', { rows: '2', 'aria-label': 'Sugestão' }); sug.value = n.suggestion;
+        sug.addEventListener('input', () => { n.suggestion = sug.value; mark(); });
+        const sec = PROT_SECTIONS.find(s => s[0] === n.section);
+        return el('div', { class: 'protnote' },
+          el('div', { class: 'pnhead' }, el('b', null, sec ? sec[1] : n.section), el('span', { class: 'meta' }, n.reason)),
+          el('blockquote', null, n.excerpt), field('Sugestão', sug),
+          el('div', { class: 'row' },
+            el('button', { class: 'btn sm', type: 'button', onclick: () => {
+              if (!applyNote(data, n)) { toast('O trecho não foi encontrado no texto (talvez já editado). Edite a seção à mão.', true); return; }
+              data.notes.splice(i, 1); mark(); drawNotes(); drawSecs(); toast('Sugestão aplicada. Salve para gravar.');
+            } }, 'Aplicar sugestão'),
+            el('button', { class: 'btn quiet sm', type: 'button', onclick: () => { data.notes.splice(i, 1); mark(); drawNotes(); } }, 'Dispensar')));
+      }));
+  };
+  drawSecs(); drawNotes();
+  const delBtn = el('button', { class: 'btn quiet', type: 'button', onclick: async () => {
+    if (!(await confirmDlg('Remover protocolo', 'O texto importado e as suas edições são apagados. O kit LaTeX deixa de levar o metodos.tex.', 'Remover'))) return;
+    try { await api(R('/protocol'), { method: 'DELETE' }); toast('Protocolo removido.'); drawAi(box); } catch (e) { toast(e.message, true); }
+  } }, 'Remover protocolo');
+  const filled = PROT_SECTIONS.filter(([k]) => (data.sections[k] || []).length).length;
+  put(wrap, facts,
+    el('div', { class: 'protfacts' }, el('div', null, el('b', null, filled + '/' + PROT_SECTIONS.length), el('span', null, 'seções com texto')),
+      el('div', null, el('b', null, data.authors.length), el('span', null, 'autores')), el('div', null, el('b', null, data.references.length), el('span', null, 'referências')),
+      el('div', null, el('b', null, data.notes.length), el('span', null, 'pontos para os autores'))),
+    el('h4', { class: 'sub2' }, 'Pontos para os autores'), notesBox,
+    el('h4', { class: 'sub2' }, 'Autores (bloco de autoria do LaTeX)'),
+    data.authors.length ? el('div', { class: 'tw' }, el('table', null, el('thead', null, el('tr', null, ['Nome', 'Papel', 'ORCID', 'Afiliação'].map(h => el('th', null, h)))),
+      el('tbody', null, data.authors.map(a => el('tr', null, el('td', null, a.name), el('td', null, a.role), el('td', { class: 'nw' }, a.orcid), el('td', null, a.affiliation)))))) : el('p', { class: 'meta' }, 'O protocolo não traz tabela de autores; o LaTeX usa as pessoas da revisão.'),
+    el('h4', { class: 'sub2' }, 'Métodos, por item do PRISMA 2020'), secBox,
+    el('div', { class: 'row end protsave' }, delBtn, upBtn, file, saveBtn), status);
+  return wrap;
+}
+// Troca o trecho da nota pela sugestão, no primeiro parágrafo ou item de lista da seção que o contém.
+function applyNote(data, n) {
+  const norm = (s) => s.replace(/\s+/g, ' ').trim();
+  const ex = norm(n.excerpt);
+  for (const b of data.sections[n.section] || []) {
+    if (b.type === 'paragraph' && norm(b.text).includes(ex)) { b.text = norm(b.text).replace(ex, () => n.suggestion.trim()); return true; }
+    if (b.type === 'paragraph' && norm(b.label) === ex) { b.label = n.suggestion.trim(); return true; }
+    if (b.type === 'code' && norm(b.label) === ex) { b.label = n.suggestion.trim(); return true; }
+    if (b.type === 'list') { const i = b.entries.findIndex(e => norm(e).includes(ex)); if (i >= 0) { b.entries[i] = norm(b.entries[i]).replace(ex, () => n.suggestion.trim()); return true; } }
+  }
+  return false;
+}
+function sectionEditor(key, title, blocks, mark) {
+  const body = blocks.length ? blocks.map((b, i) => {
+    if (b.type === 'paragraph') {
+      const lab = el('input', { type: 'text', maxlength: '120', value: b.label, placeholder: 'Rótulo em negrito (opcional)', 'aria-label': 'Rótulo' });
+      lab.addEventListener('input', () => { b.label = lab.value; mark(); });
+      const tx = el('textarea', { rows: String(Math.min(10, Math.max(2, Math.ceil(b.text.length / 110)))), 'aria-label': t('Parágrafo {n}', { n: i + 1 }) }); tx.value = b.text;
+      tx.addEventListener('input', () => { b.text = tx.value; mark(); });
+      return el('div', { class: 'pblock' }, lab, tx);
+    }
+    if (b.type === 'list') {
+      const tx = el('textarea', { rows: String(Math.min(12, b.entries.length + 1)), 'aria-label': 'Lista, um item por linha' }); tx.value = b.entries.join('\n');
+      tx.addEventListener('input', () => { b.entries = tx.value.split('\n').map(s => s.trim()).filter(Boolean); mark(); });
+      return el('div', { class: 'pblock' }, el('span', { class: 'meta' }, b.ordered ? 'Lista numerada, um item por linha' : 'Lista, um item por linha'), tx);
+    }
+    if (b.type === 'code') {
+      const tx = el('textarea', { class: 'mono', rows: String(Math.min(14, b.text.split('\n').length + 1)), 'aria-label': t('String de busca: {b}', { b: b.label }), spellcheck: 'false' }); tx.value = b.text;
+      tx.addEventListener('input', () => { b.text = tx.value; mark(); });
+      return el('div', { class: 'pblock' }, el('span', { class: 'meta' }, t('String de busca: {b}', { b: b.label })), tx);
+    }
+    return el('div', { class: 'pblock' }, b.caption ? el('span', { class: 'meta' }, t('Tabela: {c}', { c: b.caption })) : el('span', { class: 'meta' }, 'Tabela'),
+      el('div', { class: 'tw' }, el('table', null, b.header.length ? el('thead', null, el('tr', null, b.header.map(h => el('th', null, h)))) : null,
+        el('tbody', null, b.rows.map(r => el('tr', null, r.map(c => el('td', null, c))))))),
+      el('small', { class: 'meta' }, 'Tabelas vão como estão; ajuste no LaTeX se precisar.'));
+  }) : [el('p', { class: 'meta' }, 'Sem trecho no protocolo. A IA não escreve nada que não esteja no documento.')];
+  return el('details', { class: 'protsec' + (blocks.length ? '' : ' empty') }, el('summary', null, title, el('span', { class: 'n' }, blocks.length)), el('div', { class: 'pbody' }, body));
 }
 
 /* ---------- triagem ---------- */
@@ -1215,7 +1479,10 @@ function describe(r) {
     case 'membro_alterado': return d.usuario + ': ' + Object.entries(d.mudancas || {}).map(([k, v]) => k + ' ' + v.de + ' → ' + v.para).join('; ');
     case 'membro_removido': return d.usuario;
     case 'usuario_criado': return d.usuario + ' (' + d.nome + ')';
-    case 'chaves_api': return [['gravadas', 'Gravadas'], ['removidas', 'Removidas']].filter(([k]) => d[k] && d[k].length).map(([k, l]) => t(l) + ': ' + d[k].map(p => KEY_INFO[p] ? KEY_INFO[p].name : p).join(', ')).join('; ');
+    case 'chaves_api': return [['gravadas', 'Gravadas'], ['removidas', 'Removidas']].filter(([k]) => d[k] && d[k].length).map(([k, l]) => t(l) + ': ' + d[k].map(p => KEY_INFO[p] ? KEY_INFO[p].name : AI_NAMES[p] || p).join(', ')).join('; ');
+    case 'ia_config': return (AI_NAMES[d.fornecedor] || d.fornecedor) + ': ' + d.modelo;
+    case 'ia_protocolo': return t('{tipo}, {m}: {c}, {s} s', { tipo: d.tipo === 'prospero' ? 'PROSPERO' : t('planejamento'), m: d.modelo, c: usdFmt(d.custo_usd || 0), s: d.segundos }) + (d.notas ? t(', {n} pontos para os autores', { n: d.notas }) : '');
+    case 'protocolo_editado': return d.notas_pendentes ? t('{n} pontos pendentes', { n: d.notas_pendentes }) : '';
     case 'revisao_excluida': return d.nome + ': ' + t('{a} artigos, {b} decisões', { a: d.artigos, b: d.decisoes });
     case 'publicacao': return 'Decisões e comentários liberados para todos os revisores';
     case 'despublicacao': return 'Cada revisor volta a ver apenas o que escolheu';
@@ -1609,8 +1876,10 @@ async function viewConfig(main) {
     el('div', { class: 'row' }, csvBtns, el('a', { class: 'btn', href: R('/export/log.csv'), download: '' }, 'Baixar log da revisão (CSV)')),
     el('p', { class: 'meta' }, 'Uma linha por artigo, com a decisão e os códigos de cada revisor e a situação final.'));
   const keys = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Chaves de API para buscar resumos'), el('p', { class: 'meta' }, 'Carregando…'));
-  main.append(about, people, crit, keys, exp);
+  const aiBox = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Protocolo e IA'), el('p', { class: 'meta' }, 'Carregando…'));
+  main.append(about, people, crit, aiBox, keys, exp);
   drawPeople(people);
+  drawAi(aiBox);
   drawKeys(keys);
 }
 

@@ -3,6 +3,17 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.4.0] — 2026-12-10
+
+- **Protocolos com IA** (Anthropic, OpenAI ou Google, com o modelo escolhido junto com a chave; a tela mostra
+  preço, custo e tempo de cada modelo, medidos ou estimados).
+  - Na criação da revisão, o PDF do protocolo de planejamento preenche nome, descrição e critérios.
+  - Em Configuração → Protocolo e IA, o PDF do protocolo PROSPERO vira a parte metodológica (itens de Métodos
+    do PRISMA 2020, no passado), editável, com pontos para os autores e sugestões que podem ser aplicadas.
+  - Kit LaTeX: `gerado/metodos.tex` e autores do protocolo (afiliação e ORCID) no bloco de autoria de cada modelo.
+  - Log com modelo, tokens, custo e tempo de cada leitura. Novas variáveis opcionais:
+    `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`.
+
 ## [1.3.0] — 2026-12-09
 
 - Aba **Etapas** (admin): a publicação e as etapas saíram da Configuração e viraram um fluxo passo a passo

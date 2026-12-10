@@ -11,9 +11,13 @@ const crypto = require('node:crypto');
 const { db, now } = require('./db');
 
 const PROVIDERS = ['openalex', 'ncbi', 's2', 'crossrefMailto'];
+// Chaves de IA (importação de protocolos) ficam na mesma tabela, com o modelo escolhido em review_ai.
+const AI_PROVIDERS = ['anthropic', 'openai', 'google'];
+const ALL = [...PROVIDERS, ...AI_PROVIDERS];
 const ENV_KEYS = {
   openalex: process.env.OPENALEX_API_KEY || '', ncbi: process.env.NCBI_API_KEY || '',
   s2: process.env.S2_API_KEY || '', crossrefMailto: process.env.CROSSREF_MAILTO || '',
+  anthropic: process.env.ANTHROPIC_API_KEY || '', openai: process.env.OPENAI_API_KEY || '', google: process.env.GEMINI_API_KEY || '',
 };
 
 db.exec(`CREATE TABLE IF NOT EXISTS review_keys(
@@ -24,6 +28,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS review_keys(
   updated_at TEXT NOT NULL,
   updated_by INTEGER REFERENCES users(id),
   PRIMARY KEY(review_id, provider)
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS review_ai(
+  review_id INTEGER PRIMARY KEY REFERENCES reviews(id),
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(id)
 )`);
 
 let master = null;
@@ -90,7 +101,7 @@ function save(rid, userId, changes) {
   const set = [], removed = [];
   const errs = [];
   for (const [p, v] of Object.entries(changes || {})) {
-    if (!PROVIDERS.includes(p)) { errs.push('Base desconhecida.'); continue; }
+    if (!ALL.includes(p)) { errs.push('Base desconhecida.'); continue; }
     if (v === undefined) continue;
     if (v === null || String(v).trim() === '') { removed.push(p); continue; }
     if (typeof v !== 'string') { errs.push('Chave inválida.'); continue; }
@@ -125,10 +136,21 @@ function copy(fromRid, toRid, userId) {
   }
   return save(toRid, userId, changes);
 }
+// IA: fornecedor e modelo escolhidos para a revisão, com a situação da chave de cada fornecedor (sem valores).
+function aiStatus(rid) {
+  const cfg = db.prepare('SELECT a.provider,a.model,a.updated_at,u.name AS updated_by FROM review_ai a LEFT JOIN users u ON u.id=a.updated_by WHERE a.review_id=?').get(rid) || null;
+  const rows = new Map(db.prepare('SELECT provider,hint FROM review_keys WHERE review_id=?').all(rid).map(r => [r.provider, r.hint]));
+  return { config: cfg, keys: AI_PROVIDERS.map(p => ({ provider: p, set: rows.has(p), hint: rows.get(p) || '', server: !!ENV_KEYS[p] })) };
+}
+function setAi(rid, userId, provider, model) {
+  db.prepare('INSERT INTO review_ai(review_id,provider,model,updated_at,updated_by) VALUES(?,?,?,?,?) ON CONFLICT(review_id) DO UPDATE SET provider=excluded.provider,model=excluded.model,updated_at=excluded.updated_at,updated_by=excluded.updated_by')
+    .run(rid, provider, model, now(), userId);
+}
+const aiConfig = (rid) => db.prepare('SELECT provider,model FROM review_ai WHERE review_id=?').get(rid) || null;
 // Quais bases têm chave no servidor (variáveis de ambiente), sem os valores.
 const serverStatus = () => PROVIDERS.map(p => ({ provider: p, server: !!ENV_KEYS[p] }));
 const providersOf = (rid) => db.prepare('SELECT provider FROM review_keys WHERE review_id=?').all(rid).map(r => r.provider);
 
-const removeReview = (rid) => db.prepare('DELETE FROM review_keys WHERE review_id=?').run(rid);
+const removeReview = (rid) => { db.prepare('DELETE FROM review_keys WHERE review_id=?').run(rid); db.prepare('DELETE FROM review_ai WHERE review_id=?').run(rid); };
 
-module.exports = { PROVIDERS, status, save, copy, serverStatus, providersOf, keysFor, removeReview, encrypt, decrypt };
+module.exports = { PROVIDERS, AI_PROVIDERS, aiStatus, setAi, aiConfig, status, save, copy, serverStatus, providersOf, keysFor, removeReview, encrypt, decrypt };

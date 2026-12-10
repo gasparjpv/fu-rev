@@ -13,6 +13,7 @@ const { findAbstracts, queueWaitMs, GLOBAL_GAP } = require('./abstracts');
 const apiKeys = require('./apikeys');
 const { findPdf, fetchBibtex, isPdf, MAX_PDF } = require('./pdfs');
 const latex = require('./latex');
+const ai = require('./ai');
 
 const PORT = Number(process.env.PORT) || 3000;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === 'true';
@@ -474,7 +475,7 @@ const ID = '(\\d+)';
 
 // Versão = resumo do código que está rodando (servidor + public/). Serve para conferir se o deploy pegou a versão nova.
 const VERSION = (() => {
-  const files = ['server.js', 'db.js', 'bib.js', 'dedup.js', 'abstracts.js', 'apikeys.js', 'pdfs.js', 'latex.js'];
+  const files = ['server.js', 'db.js', 'bib.js', 'dedup.js', 'abstracts.js', 'apikeys.js', 'pdfs.js', 'latex.js', 'ai.js'];
   const walk = (d) => fs.readdirSync(path.join(__dirname, d), { withFileTypes: true })
     .flatMap(e => e.isDirectory() ? walk(d + '/' + e.name) : [d + '/' + e.name]);
   const h = crypto.createHash('sha256');
@@ -551,6 +552,18 @@ route('POST', '/api/reviews', { auth: true }, (c) => {
       catch (e) { if (e.status === 400) throw bad(e.message); throw e; }
     }
     if (set.size) addLog({ actor: c.user.id, review: rid, action: 'chaves_api', detail: { gravadas: [...set], removidas: [], copiadas_de: from || undefined } });
+    // IA escolhida na criação (fornecedor e modelo), usada depois para o protocolo PROSPERO.
+    const aic = c.body.ai;
+    if (aic && typeof aic === 'object') {
+      if (!ai.modelOf(aic.provider, aic.model)) throw bad('Modelo de IA desconhecido.');
+      apiKeys.setAi(rid, c.user.id, aic.provider, aic.model);
+      addLog({ actor: c.user.id, review: rid, action: 'ia_config', detail: { fornecedor: aic.provider, modelo: aic.model } });
+    }
+    if (c.body.protocolUsage && typeof c.body.protocolUsage === 'object') {
+      const u = c.body.protocolUsage;
+      addLog({ actor: c.user.id, review: rid, action: 'ia_protocolo', detail: { tipo: 'planejamento', fornecedor: String(u.provider || ''), modelo: String(u.model || ''),
+        tokens_entrada: +u.input || 0, tokens_saida: +u.output || 0, custo_usd: +u.usd || 0, segundos: +u.seconds || 0 } });
+    }
     return { id: rid };
   });
 });
@@ -610,7 +623,7 @@ route('DELETE', `/api/reviews/${ID}`, { auth: true }, (c) => {
       'DELETE FROM decisions WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
       'DELETE FROM comments WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
       'DELETE FROM annotations WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)', 'DELETE FROM article_pdfs WHERE review_id=?',
-      'DELETE FROM stage_picks WHERE review_id=?', 'DELETE FROM not_retrieved WHERE review_id=?', 'DELETE FROM dup_ignore WHERE review_id=?', 'DELETE FROM imports WHERE review_id=?', 'DELETE FROM review_keys WHERE review_id=?', 'DELETE FROM criteria WHERE review_id=?',
+      'DELETE FROM stage_picks WHERE review_id=?', 'DELETE FROM not_retrieved WHERE review_id=?', 'DELETE FROM dup_ignore WHERE review_id=?', 'DELETE FROM imports WHERE review_id=?', 'DELETE FROM review_keys WHERE review_id=?', 'DELETE FROM review_ai WHERE review_id=?', 'DELETE FROM review_protocol WHERE review_id=?', 'DELETE FROM criteria WHERE review_id=?',
       'DELETE FROM members WHERE review_id=?', 'DELETE FROM articles WHERE review_id=?', 'DELETE FROM reviews WHERE id=?',
     ]) db.prepare(sql).run(r.id);
     addLog({ actor: c.user.id, review: r.id, action: 'revisao_excluida', detail: { nome: r.name, ...counts } });
@@ -1141,6 +1154,7 @@ function synthData(ax) {
   return {
     review: ax.r.name, date: now().slice(0, 10), prisma: prismaCounts(rid),
     authors: membersOf(rid).filter(m => m.active && m.role !== 'viewer').map(m => m.name),
+    protocol: (protocolOf(rid) || {}).data || null,
     articles: arts.map(a => ({ id: a.id, key: keys.get(a.id), art: a.art_code, title: a.title, authorsShort: shortAuthors(a.authors), journal: a.journal, year: a.year,
       bib: articleBib(a, keys.get(a.id)), hasBib: !!a.bibtex, comments: com.get(a.id) || [], notes: notes.get(a.id) || [] })),
   };
@@ -1407,6 +1421,123 @@ route('PUT', `/api/reviews/${ID}/apikeys`, { auth: true }, (c) => {
   catch (e) { if (e.status === 400) throw bad(e.message); throw e; }
   if (r.set.length || r.removed.length) addLog({ actor: c.user.id, review: ax.r.id, action: 'chaves_api', detail: { gravadas: r.set, removidas: r.removed } });
   return { keys: apiKeys.status(ax.r.id) };
+});
+
+/* ----- IA: importação de protocolos (planejamento na criação; PROSPERO na configuração) ----- */
+db.exec(`CREATE TABLE IF NOT EXISTS review_protocol(
+  review_id INTEGER PRIMARY KEY REFERENCES reviews(id),
+  data TEXT NOT NULL,
+  file_name TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  usage TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(id)
+)`);
+const MAX_PROTOCOL = 32 * 1024 * 1024;
+function protocolPdf(body) {
+  const data = String(body.data || '');
+  if (!data) throw bad('Envie o PDF do protocolo.');
+  if (data.length > Math.ceil(MAX_PROTOCOL / 3) * 4 + 8) throw new HttpError(413, 'PDF maior que 32 MB.');
+  const buf = Buffer.from(data, 'base64');
+  if (!isPdf(buf)) throw bad('O arquivo não é um PDF.');
+  return buf;
+}
+function protocolOf(rid) {
+  const p = db.prepare('SELECT p.*,u.name AS updated_by_name FROM review_protocol p LEFT JOIN users u ON u.id=p.updated_by WHERE p.review_id=?').get(rid);
+  return p ? { data: JSON.parse(p.data), file_name: p.file_name, provider: p.provider, model: p.model, usage: JSON.parse(p.usage),
+    created_at: p.created_at, updated_at: p.updated_at, updated_by: p.updated_by_name } : null;
+}
+
+route('GET', '/api/ai/catalog', { auth: true }, () => ({ providers: ai.catalog() }));
+// Protocolo de planejamento na tela de nova revisão: a revisão ainda não existe, então a chave vem digitada,
+// de outra revisão que a pessoa administra ou do servidor. Nada é gravado: o resultado preenche o formulário.
+route('POST', '/api/ai/plan', { auth: true, body: 44 * 1024 * 1024 }, (c) => {
+  const { provider, model } = c.body;
+  if (!ai.modelOf(provider, model)) throw bad('Escolha o fornecedor e o modelo de IA.');
+  let key = typeof c.body.key === 'string' ? c.body.key.trim() : '';
+  const from = Number(c.body.keysFrom);
+  if (!key && from) { needAdmin(access(c.user, from)); key = apiKeys.keysFor(from)[provider] || ''; }
+  if (!key) key = ai.serverKey(provider);
+  if (!key) throw bad('Informe a chave de API de ' + ai.CATALOG[provider].name + '.');
+  const pdf = protocolPdf(c.body);
+  return { job: ai.startJob(c.user.id, () => ai.run('planejamento', { provider, model, key, pdf })) };
+});
+route('GET', '/api/ai/jobs/([a-z0-9-]{1,40})', { auth: true }, (c) => {
+  const j = ai.getJob(c.params[0], c.user.id);
+  if (!j) throw new HttpError(404, 'Tarefa não encontrada (o servidor pode ter reiniciado). Envie o PDF de novo.');
+  if (j.state === 'error') return { state: 'error', error: j.error };
+  return { state: j.state, seconds: Math.round((Date.now() - j.started) / 1000), result: j.state === 'done' ? j.result : undefined };
+});
+
+// Fornecedor, modelo e chave de IA da revisão.
+route('GET', `/api/reviews/${ID}/ai`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  return { ...apiKeys.aiStatus(ax.r.id), providers: ai.catalog() };
+});
+route('PUT', `/api/reviews/${ID}/ai`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  const { provider, model } = c.body;
+  if (!ai.modelOf(provider, model)) throw bad('Escolha o fornecedor e o modelo de IA.');
+  tx(() => {
+    if (typeof c.body.key === 'string' && c.body.key.trim()) {
+      try { apiKeys.save(ax.r.id, c.user.id, { [provider]: c.body.key }); } catch (e) { if (e.status === 400) throw bad(e.message); throw e; }
+      addLog({ actor: c.user.id, review: ax.r.id, action: 'chaves_api', detail: { gravadas: [provider], removidas: [] } });
+    }
+    if (c.body.removeKey === true) {
+      const r = apiKeys.save(ax.r.id, c.user.id, { [provider]: null });
+      if (r.removed.length) addLog({ actor: c.user.id, review: ax.r.id, action: 'chaves_api', detail: { gravadas: [], removidas: r.removed } });
+    }
+    apiKeys.setAi(ax.r.id, c.user.id, provider, model);
+    addLog({ actor: c.user.id, review: ax.r.id, action: 'ia_config', detail: { fornecedor: provider, modelo: model } });
+  });
+  return { ...apiKeys.aiStatus(ax.r.id), providers: ai.catalog() };
+});
+
+// Protocolo PROSPERO: vira a parte metodológica (no passado), editável, e vai para o kit LaTeX.
+route('GET', `/api/reviews/${ID}/protocol`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  return { protocol: protocolOf(ax.r.id), ai: apiKeys.aiConfig(ax.r.id) };
+});
+route('POST', `/api/reviews/${ID}/protocol`, { auth: true, body: 44 * 1024 * 1024 }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  const cfg = apiKeys.aiConfig(ax.r.id);
+  if (!cfg || !ai.modelOf(cfg.provider, cfg.model)) throw bad('Escolha antes o fornecedor e o modelo de IA desta revisão.');
+  const key = apiKeys.keysFor(ax.r.id)[cfg.provider];
+  if (!key) throw bad('Cadastre a chave de API de ' + ai.CATALOG[cfg.provider].name + ' antes de enviar o protocolo.');
+  const pdf = protocolPdf(c.body), rid = ax.r.id, uid = c.user.id, fileName = String(c.body.name || 'protocolo.pdf').slice(0, 200);
+  return { job: ai.startJob(uid, async () => {
+    const r = await ai.run('prospero', { ...cfg, key, pdf });
+    tx(() => {
+      db.prepare(`INSERT INTO review_protocol(review_id,data,file_name,provider,model,usage,created_at,created_by,updated_at,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(review_id) DO UPDATE SET data=excluded.data,file_name=excluded.file_name,provider=excluded.provider,model=excluded.model,usage=excluded.usage,
+        created_at=excluded.created_at,created_by=excluded.created_by,updated_at=excluded.updated_at,updated_by=excluded.updated_by`)
+        .run(rid, JSON.stringify(r.data), fileName, cfg.provider, cfg.model, JSON.stringify(r.usage), now(), uid, now(), uid);
+      addLog({ actor: uid, review: rid, action: 'ia_protocolo', detail: { tipo: 'prospero', arquivo: fileName, fornecedor: cfg.provider, modelo: cfg.model,
+        tokens_entrada: r.usage.input, tokens_saida: r.usage.output, custo_usd: r.usage.usd, segundos: r.usage.seconds, notas: r.data.notes.length } });
+    });
+    return { protocol: protocolOf(rid) };
+  }) };
+});
+route('PUT', `/api/reviews/${ID}/protocol`, { auth: true, body: 4 * 1024 * 1024 }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  if (!db.prepare('SELECT 1 FROM review_protocol WHERE review_id=?').get(ax.r.id)) throw new HttpError(404, 'Esta revisão ainda não tem protocolo importado.');
+  if (!c.body.data || typeof c.body.data !== 'object') throw bad('Envie o protocolo.');
+  const data = ai.cleanProspero(c.body.data);
+  tx(() => {
+    db.prepare('UPDATE review_protocol SET data=?,updated_at=?,updated_by=? WHERE review_id=?').run(JSON.stringify(data), now(), c.user.id, ax.r.id);
+    addLog({ actor: c.user.id, review: ax.r.id, action: 'protocolo_editado', detail: { notas_pendentes: data.notes.length } });
+  });
+  return { protocol: protocolOf(ax.r.id) };
+});
+route('DELETE', `/api/reviews/${ID}/protocol`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  tx(() => {
+    if (db.prepare('DELETE FROM review_protocol WHERE review_id=?').run(ax.r.id).changes) addLog({ actor: c.user.id, review: ax.r.id, action: 'protocolo_removido' });
+  });
+  return { ok: true };
 });
 
 route('GET', `/api/reviews/${ID}/imports`, { auth: true }, (c) => {
