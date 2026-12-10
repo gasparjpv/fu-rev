@@ -3,6 +3,28 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.5.0] — 2026-12-10
+
+- **Formulário de extração a partir do protocolo** (Configuração → Formulário de extração). Ao ler o protocolo PROSPERO
+  pela primeira vez, a IA também monta o formulário, a partir do texto já lido (itens de dados, desfechos, medidas de
+  efeito, checklists de qualidade). Também dá para gerar de novo ou começar em branco.
+  - Cada campo tem seção, tipo (texto, número com unidade, proporção n/N, escolha única ou múltipla com as opções do
+    protocolo), nível (por estudo ou por modelo/configuração), obrigatório, orientação e o trecho do protocolo de
+    onde veio. O admin edita, reordena, acrescenta e remove; os ids dos campos ficam estáveis.
+  - A IA aponta o que o protocolo deixa em aberto (pontos para os autores).
+  - **QUADAS-2 fixo** no sistema, com o texto original das perguntas de sinalização (sim, não, incerto ou não se aplica),
+    risco de viés e aplicabilidade por domínio (baixo, alto, incerto) e uma coluna de risco de viés geral, para o gráfico
+    de risco de viés e o GRADE (o QUADAS-2 não define o geral: vale a regra que os autores adotarem); liga e desliga.
+  - Exportações: dicionário de dados (CSV) e planilha de extração (CSV), uma linha por artigo do texto completo ou da
+    síntese, com o mesmo ART e a mesma chave BibTeX do sistema e colunas n e N separadas nas proporções.
+  - Log: `ia_formulario` (modelo, campos, custo, tempo), `formulario_extracao` (campos novos e removidos), `formulario_removido`.
+- Os adaptadores de IA aceitam texto além de PDF.
+- **Manual de instruções** (aba Manual, também fora de uma revisão): o caminho da revisão, os papéis e, para cada
+  etapa, quem faz o quê, o que cada tela oferece e o que libera a próxima etapa. Dentro de uma revisão, o manual diz o
+  seu papel e a etapa atual, leva direto a ela e marca a sua linha na tabela de papéis. Em português e inglês.
+- **Nova revisão:** copiar critérios ou chaves de outra revisão abre uma lista em que os títulos longos quebram linha,
+  no lugar da caixa de seleção que passava da largura da tela.
+
 ## [1.4.1] — 2026-12-10
 
 Etapa 2 alinhada ao protocolo PROSPERO ("records with discordant decisions will be referred to a third reviewer, whose
@@ -93,3 +115,4 @@ Primeira versão estável.
 | (data do deploy) | 1.2.1 | 5e93c0f6e6 | aviso de desempates pendentes ao iniciar a etapa |
 | (data do deploy) | 1.3.0 | 3a0b0cf196 | aba Etapas e botão Pendências |
 | 2026-12-10 | 1.4.0 | b5d237f26d | protocolos com IA, ficha de leitura, texto completo sem desempate |
+| 2026-12-10 | 1.4.1 | f582585d21 | etapa 2 conforme o protocolo (desempate às cegas, motivos de exclusão) |

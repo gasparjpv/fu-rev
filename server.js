@@ -14,6 +14,7 @@ const apiKeys = require('./apikeys');
 const { findPdf, fetchBibtex, isPdf, MAX_PDF } = require('./pdfs');
 const latex = require('./latex');
 const ai = require('./ai');
+const extraction = require('./extraction');
 
 const PORT = Number(process.env.PORT) || 3000;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === 'true';
@@ -696,7 +697,7 @@ route('DELETE', `/api/reviews/${ID}`, { auth: true }, (c) => {
       'DELETE FROM comments WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
       'DELETE FROM annotations WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)', 'DELETE FROM article_fields WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
       'DELETE FROM article_pdfs WHERE review_id=?', 'DELETE FROM stage_roles WHERE review_id=?',
-      'DELETE FROM stage_picks WHERE review_id=?', 'DELETE FROM exclusion_reasons WHERE review_id=?', 'DELETE FROM not_retrieved WHERE review_id=?', 'DELETE FROM dup_ignore WHERE review_id=?', 'DELETE FROM imports WHERE review_id=?', 'DELETE FROM review_keys WHERE review_id=?', 'DELETE FROM review_ai WHERE review_id=?', 'DELETE FROM review_protocol WHERE review_id=?', 'DELETE FROM criteria WHERE review_id=?',
+      'DELETE FROM stage_picks WHERE review_id=?', 'DELETE FROM exclusion_reasons WHERE review_id=?', 'DELETE FROM not_retrieved WHERE review_id=?', 'DELETE FROM dup_ignore WHERE review_id=?', 'DELETE FROM imports WHERE review_id=?', 'DELETE FROM review_keys WHERE review_id=?', 'DELETE FROM review_ai WHERE review_id=?', 'DELETE FROM review_protocol WHERE review_id=?', 'DELETE FROM extraction_forms WHERE review_id=?', 'DELETE FROM criteria WHERE review_id=?',
       'DELETE FROM members WHERE review_id=?', 'DELETE FROM articles WHERE review_id=?', 'DELETE FROM reviews WHERE id=?',
     ]) db.prepare(sql).run(r.id);
     addLog({ actor: c.user.id, review: r.id, action: 'revisao_excluida', detail: { nome: r.name, ...counts } });
@@ -1674,7 +1675,12 @@ route('POST', `/api/reviews/${ID}/protocol`, { auth: true, body: 44 * 1024 * 102
       addLog({ actor: uid, review: rid, action: 'ia_protocolo', detail: { tipo: 'prospero', arquivo: fileName, fornecedor: cfg.provider, modelo: cfg.model,
         tokens_entrada: r.usage.input, tokens_saida: r.usage.output, custo_usd: r.usage.usd, segundos: r.usage.seconds, notas: r.data.notes.length } });
     });
-    return { protocol: protocolOf(rid) };
+    // Primeira leitura: monta também o formulário de extração. Se já houver um, fica como está (o admin pode gerar de novo).
+    let formError = null;
+    if (!formOf(rid)) {
+      try { await generateForm(rid, uid, cfg, key); } catch (e) { formError = e.message || String(e); if (!(e instanceof ai.AiError)) console.error(e); }
+    }
+    return { protocol: protocolOf(rid), form: formOf(rid), formError };
   }) };
 });
 route('PUT', `/api/reviews/${ID}/protocol`, { auth: true, body: 4 * 1024 * 1024 }, (c) => {
@@ -1694,6 +1700,101 @@ route('DELETE', `/api/reviews/${ID}/protocol`, { auth: true }, (c) => {
     if (db.prepare('DELETE FROM review_protocol WHERE review_id=?').run(ax.r.id).changes) addLog({ actor: c.user.id, review: ax.r.id, action: 'protocolo_removido' });
   });
   return { ok: true };
+});
+
+/* ----- formulário de extração: gerado do protocolo pela IA, revisto pelo admin, com o QUADAS-2 fixo ----- */
+db.exec(`CREATE TABLE IF NOT EXISTS extraction_forms(
+  review_id INTEGER PRIMARY KEY REFERENCES reviews(id),
+  data TEXT NOT NULL,
+  origin TEXT NOT NULL DEFAULT 'manual',
+  provider TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  usage TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  created_by INTEGER REFERENCES users(id),
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(id)
+)`);
+function formOf(rid) {
+  const f = db.prepare('SELECT f.*,u.name AS updated_by_name FROM extraction_forms f LEFT JOIN users u ON u.id=f.updated_by WHERE f.review_id=?').get(rid);
+  const m = f && ai.modelOf(f.provider, f.model);
+  return f ? { data: JSON.parse(f.data), origin: f.origin, provider: f.provider, model: f.model, model_name: m ? m.name : f.model, usage: JSON.parse(f.usage),
+    created_at: f.created_at, updated_at: f.updated_at, updated_by: f.updated_by_name } : null;
+}
+function saveForm(rid, uid, data, origin, cfg, usage) {
+  db.prepare(`INSERT INTO extraction_forms(review_id,data,origin,provider,model,usage,created_at,created_by,updated_at,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(review_id) DO UPDATE SET data=excluded.data,origin=excluded.origin,provider=excluded.provider,model=excluded.model,usage=excluded.usage,
+    created_at=excluded.created_at,created_by=excluded.created_by,updated_at=excluded.updated_at,updated_by=excluded.updated_by`)
+    .run(rid, JSON.stringify(data), origin, cfg ? cfg.provider : '', cfg ? cfg.model : '', JSON.stringify(usage || {}), now(), uid, now(), uid);
+}
+// Gera o formulário a partir do texto do protocolo guardado (não do PDF): mais barato e igual ao que o admin revisou.
+async function generateForm(rid, uid, cfg, key) {
+  const prot = protocolOf(rid);
+  const text = prot ? extraction.protocolText(prot.data) : '';
+  if (!text) throw new ai.AiError('O protocolo guardado não tem as seções de coleta, itens de dados nem desfechos.', 400);
+  const r = await ai.run('formulario', { ...cfg, key, text });
+  tx(() => {
+    saveForm(rid, uid, r.data, 'ia', cfg, r.usage);
+    addLog({ actor: uid, review: rid, action: 'ia_formulario', detail: { fornecedor: cfg.provider, modelo: cfg.model, campos: r.data.fields.length, quadas2: r.data.quadas2,
+      notas: r.data.notes.length, tokens_entrada: r.usage.input, tokens_saida: r.usage.output, custo_usd: r.usage.usd, segundos: r.usage.seconds } });
+  });
+  return formOf(rid);
+}
+route('GET', `/api/reviews/${ID}/form`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  return { form: formOf(ax.r.id), hasProtocol: !!db.prepare('SELECT 1 FROM review_protocol WHERE review_id=?').get(ax.r.id), ai: apiKeys.aiConfig(ax.r.id),
+    quadas2: extraction.QUADAS2, quadasOverall: extraction.OVERALL, quadasItems: extraction.quadasItems() };
+});
+route('POST', `/api/reviews/${ID}/form`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  const cfg = apiKeys.aiConfig(ax.r.id);
+  if (!cfg || !ai.modelOf(cfg.provider, cfg.model)) throw bad('Escolha antes o fornecedor e o modelo de IA desta revisão.');
+  const key = apiKeys.keysFor(ax.r.id)[cfg.provider];
+  if (!key) throw bad('Cadastre a chave de API de ' + ai.CATALOG[cfg.provider].name + ' antes de gerar o formulário.');
+  if (!db.prepare('SELECT 1 FROM review_protocol WHERE review_id=?').get(ax.r.id)) throw bad('Leia antes o protocolo PROSPERO, em Protocolo e IA.');
+  const rid = ax.r.id, uid = c.user.id;
+  return { job: ai.startJob(uid, async () => ({ form: await generateForm(rid, uid, cfg, key) })) };
+});
+route('PUT', `/api/reviews/${ID}/form`, { auth: true, body: 2 * 1024 * 1024 }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  if (!c.body.data || typeof c.body.data !== 'object') throw bad('Envie o formulário.');
+  const data = extraction.cleanForm(c.body.data), old = formOf(ax.r.id);
+  tx(() => {
+    if (old) {
+      db.prepare('UPDATE extraction_forms SET data=?,updated_at=?,updated_by=? WHERE review_id=?').run(JSON.stringify(data), now(), c.user.id, ax.r.id);
+    } else saveForm(ax.r.id, c.user.id, data, 'manual', null, null);
+    const before = new Set(old ? old.data.fields.map(f => f.id) : []), after = new Set(data.fields.map(f => f.id));
+    addLog({ actor: c.user.id, review: ax.r.id, action: 'formulario_extracao', detail: { campos: data.fields.length, quadas2: data.quadas2,
+      novos: [...after].filter(id => !before.has(id)), removidos: [...before].filter(id => !after.has(id)) } });
+  });
+  return { form: formOf(ax.r.id) };
+});
+route('DELETE', `/api/reviews/${ID}/form`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  tx(() => {
+    if (db.prepare('DELETE FROM extraction_forms WHERE review_id=?').run(ax.r.id).changes) addLog({ actor: c.user.id, review: ax.r.id, action: 'formulario_removido' });
+  });
+  return { ok: true };
+});
+function needForm(rid) {
+  const f = formOf(rid);
+  if (!f) throw new HttpError(404, 'Esta revisão ainda não tem formulário de extração.');
+  return f.data;
+}
+route('GET', `/api/reviews/${ID}/export/formulario.csv`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  return { __raw: csv(extraction.dictionaryRows(needForm(ax.r.id))), type: 'text/csv; charset=utf-8', name: 'formulario-extracao-' + fileSafe(ax.r.name) + '.csv' };
+});
+// Planilha para extrair fora do sistema: uma linha por artigo do texto completo (na etapa 2) ou da síntese, com os mesmos ART e chaves BibTeX.
+route('GET', `/api/reviews/${ID}/export/extracao.csv`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  const form = needForm(ax.r.id), rid = ax.r.id, stage = ax.r.stage;
+  const ids = stage < 2 ? new Set() : stage >= SYNTH ? stageMembers(rid, stage) : toScreen(rid, stage);
+  const keys = citeKeys(rid), head = extraction.templateHeader(form);
+  const arts = db.prepare('SELECT id,art_code,title FROM articles WHERE review_id=? AND dup_of IS NULL ORDER BY id').all(rid).filter(a => ids.has(a.id));
+  const blank = head.length - 3;
+  return { __raw: csv([head, ...arts.map(a => [a.art_code, keys.get(a.id), a.title, ...Array(blank).fill('')])]), type: 'text/csv; charset=utf-8',
+    name: 'extracao-' + fileSafe(ax.r.name) + '.csv' };
 });
 
 route('GET', `/api/reviews/${ID}/imports`, { auth: true }, (c) => {

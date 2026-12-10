@@ -600,7 +600,62 @@ test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async
   assert.match(nmd.text, /^Síntese: anotações de todas as etapas/m); assert.match(nmd.text, /\[@[^\]]+, p\. 2\]/);
   assert.match((await d.req('GET', R + '/export/referencias.bib')).text, /, síntese\n\n@/);
   assert.equal((await j.req('DELETE', R + '/stages/3')).status, 409, 'síntese com comentários não se desfaz');
+  // Planilha de extração na síntese: uma linha por artigo incluído, com ART e chave BibTeX do sistema.
+  assert.equal((await j.req('PUT', R + '/form', { data: { fields: [{ section: 'desfechos', label: 'Critical errors', type: 'proportion', scope: 'config' }], quadas2: false } })).status, 200);
+  const xl = (await j.req('GET', R + '/export/extracao.csv')).text.trim().split('\r\n');
+  assert.equal(xl.length, 2, 'cabeçalho + o artigo da síntese');
+  assert.match(xl[0], /Configuração \(modelo\/versão\)/); assert.match(xl[0], /\[critical_errors_n\],.*\[critical_errors_N\]/);
+  assert.ok(xl[1].startsWith(s3.articles[0].art + ',' + key + ','), 'mesmo ART e mesma chave do kit LaTeX');
   assert.equal((await j.req('DELETE', R, { confirm: 'Etapas' })).status, 200);
+});
+
+test('formulário de extração: só o admin; à mão ou pela IA a partir do protocolo; QUADAS-2 fixo; dicionário e planilha', async () => {
+  const j = await as('joao'), d = await as('daniel');
+  const c = await j.req('POST', '/api/reviews', { name: 'Formulário' });
+  const RF = '/api/reviews/' + c.json.id;
+  const g = await j.req('GET', RF + '/form');
+  assert.equal(g.status, 200); assert.equal(g.json.form, null); assert.equal(g.json.hasProtocol, false);
+  assert.deepEqual(g.json.quadas2.map(x => x.name), ['Patient selection', 'Index test', 'Reference standard', 'Flow and timing']);
+  assert.equal(g.json.quadasItems.length, 23, '4 descrições, 11 perguntas, 4 riscos de viés, 3 aplicabilidades e o geral');
+  assert.equal(g.json.quadasOverall.id, 'q2_overall');
+  assert.equal((await d.req('GET', R1 + '/form')).status, 403, 'revisor não abre o formulário');
+  assert.equal((await j.req('POST', RF + '/form', {})).status, 400, 'sem IA escolhida');
+  await j.req('PUT', RF + '/ai', { provider: 'anthropic', model: 'claude-haiku-5-5', key: 'chave-anthropic-abcd' });
+  const noProt = await j.req('POST', RF + '/form', {});
+  assert.equal(noProt.status, 400); assert.match(noProt.json.error, /protocolo PROSPERO/);
+  assert.equal((await j.req('GET', RF + '/export/formulario.csv')).status, 404);
+  // à mão: ids gerados do rótulo, únicos e estáveis; opções só nos tipos de escolha; seções em ordem
+  const put = await j.req('PUT', RF + '/form', { data: { quadas2: true, notes: ['Definir a escala'], fields: [
+    { section: 'desfechos', label: 'Reports with ≥1 critical error', type: 'proportion', required: true, scope: 'config', options: ['x'] },
+    { section: 'estudo', label: 'Country', type: 'text' },
+    { section: 'estudo', label: 'Country', type: 'choice', options: ['Brazil', 'Brazil', 'Other'] },
+    { section: 'teste', label: 'Temperature', type: 'number', unit: '°' },
+    { section: 'nada', label: '13 itens', type: 'zzz' },
+    { section: 'estudo', label: '   ' }] } });
+  assert.equal(put.status, 200);
+  const f = put.json.form.data;
+  assert.deepEqual(f.fields.map(x => [x.id, x.section, x.type]), [['country', 'estudo', 'text'], ['country_2', 'estudo', 'choice'], ['temperature', 'teste', 'number'],
+    ['reports_with_1_critical_error', 'desfechos', 'proportion'], ['c_13_itens', 'outros', 'text']]);
+  assert.deepEqual(f.fields[1].options, ['Brazil', 'Other']); assert.deepEqual(f.fields[3].options, []);
+  assert.equal(f.fields[2].unit, '°'); assert.equal(f.fields[3].scope, 'config'); assert.equal(put.json.form.origin, 'manual');
+  // editar mantém os ids
+  f.fields[0].label = 'Country of the study'; f.fields.splice(4, 1);
+  const p2 = await j.req('PUT', RF + '/form', { data: f });
+  assert.equal(p2.json.form.data.fields[0].id, 'country');
+  assert.match((await j.req('GET', RF + '/log')).text, /formulario_extracao/);
+  const dic = (await j.req('GET', RF + '/export/formulario.csv')).text.trim().split('\r\n');
+  assert.equal(dic.length, 1 + 4 + 23, 'cabeçalho, campos e QUADAS-2');
+  assert.match(dic[1], /^\uFEFF?Estudo,country,Country of the study,Texto curto/);
+  assert.match(dic.at(-2), /QUADAS-2: Flow and timing,q2_d4_rob,/);
+  assert.match(dic.at(-1), /^QUADAS-2: Overall,q2_overall,Overall risk of bias,Escolha única,low \| high \| unclear,.*QUADAS-2 does not define/);
+  assert.match(dic[dic.findIndex(l => l.includes('q2_d2_q2'))], /yes \| no \| unclear \| not applicable/);
+  const tpl = (await j.req('GET', RF + '/export/extracao.csv')).text.trim().split('\r\n');
+  assert.equal(tpl.length, 1, 'etapa 1: só o cabeçalho');
+  assert.match(tpl[0], /^\uFEFF?ART,Chave BibTeX,Título,Extraído por,Conferido por,Configuração/);
+  assert.match(tpl[0], /Temperature \(°\) \[temperature\]/); assert.match(tpl[0], /\[q2_d1_q1\]/);
+  assert.equal((await j.req('DELETE', RF + '/form')).status, 200);
+  assert.equal((await j.req('GET', RF + '/form')).json.form, null);
+  assert.equal((await j.req('DELETE', RF, { confirm: 'Formulário' })).status, 200);
 });
 
 const PDF_MIN = Buffer.from('%PDF-1.4\n1 0 obj << >> endobj\n' + '%'.repeat(120) + '\n%%EOF\n');
