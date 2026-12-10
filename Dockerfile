@@ -1,7 +1,7 @@
 FROM node:22-slim
 ENV NODE_ENV=production DATA_DIR=/data PORT=3000
 WORKDIR /app
-COPY --chown=node:node server.js db.js bib.js dedup.js abstracts.js apikeys.js pdfs.js latex.js ai.js package.json ./
+COPY --chown=node:node *.js package.json ./
 COPY --chown=node:node public ./public
 COPY --chown=node:node seed ./seed
 COPY --chown=node:node templates ./templates

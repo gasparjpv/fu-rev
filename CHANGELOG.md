@@ -3,6 +3,13 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.5.1] — 2026-12-10
+
+- **Correção do deploy da 1.5.0:** a imagem Docker não levava `extraction.js` (o Dockerfile listava os módulos um a um)
+  e o container não iniciava. O Dockerfile passa a copiar todos os `.js` da raiz, e um teste novo
+  (`tests/docker.test.mjs`) confere que todo módulo que `server.js` carrega está na imagem e que os scripts e estilos
+  de `index.html` existem em `public/`.
+
 ## [1.5.0] — 2026-12-10
 
 - **Formulário de extração a partir do protocolo** (Configuração → Formulário de extração). Ao ler o protocolo PROSPERO
@@ -116,3 +123,4 @@ Primeira versão estável.
 | (data do deploy) | 1.3.0 | 3a0b0cf196 | aba Etapas e botão Pendências |
 | 2026-12-10 | 1.4.0 | b5d237f26d | protocolos com IA, ficha de leitura, texto completo sem desempate |
 | 2026-12-10 | 1.4.1 | f582585d21 | etapa 2 conforme o protocolo (desempate às cegas, motivos de exclusão) |
+| 2026-12-10 | 1.5.0 | — | não iniciou: faltava `extraction.js` na imagem (corrigido na 1.5.1) |
