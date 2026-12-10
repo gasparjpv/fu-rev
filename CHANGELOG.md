@@ -12,8 +12,9 @@ Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [
     protocolo), nível (por estudo ou por modelo/configuração), obrigatório, orientação e o trecho do protocolo de
     onde veio. O admin edita, reordena, acrescenta e remove; os ids dos campos ficam estáveis.
   - A IA aponta o que o protocolo deixa em aberto (pontos para os autores).
-  - **QUADAS-2 fixo** no sistema, com o texto original das perguntas de sinalização (sim, não, incerto), risco de viés e
-    aplicabilidade (baixo, alto, incerto); liga e desliga.
+  - **QUADAS-2 fixo** no sistema, com o texto original das perguntas de sinalização (sim, não, incerto ou não se aplica),
+    risco de viés e aplicabilidade por domínio (baixo, alto, incerto) e uma coluna de risco de viés geral, para o gráfico
+    de risco de viés e o GRADE (o QUADAS-2 não define o geral: vale a regra que os autores adotarem); liga e desliga.
   - Exportações: dicionário de dados (CSV) e planilha de extração (CSV), uma linha por artigo do texto completo ou da
     síntese, com o mesmo ART e a mesma chave BibTeX do sistema e colunas n e N separadas nas proporções.
   - Log: `ia_formulario` (modelo, campos, custo, tempo), `formulario_extracao` (campos novos e removidos), `formulario_removido`.

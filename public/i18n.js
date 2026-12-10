@@ -699,7 +699,11 @@ const EN = {
   'Incluir o QUADAS-2 (risco de viés e aplicabilidade, 4 domínios)': 'Include QUADAS-2 (risk of bias and applicability, 4 domains)',
   'Ver as perguntas do QUADAS-2': 'See the QUADAS-2 questions',
   'Risco de viés: {q} (baixo, alto, incerto)': 'Risk of bias: {q} (low, high, unclear)', 'Aplicabilidade: {q} (baixa, alta, incerta)': 'Applicability: {q} (low, high, unclear)',
-  'Perguntas de sinalização: sim, não ou incerto. Whiting et al., Ann Intern Med 2011;155:529-536.': 'Signalling questions: yes, no or unclear. Whiting et al., Ann Intern Med 2011;155:529-536.',
+  '{q} (baixo, alto, incerto)': '{q} (low, high, unclear)',
+  'O QUADAS-2 não define um julgamento geral. A coluna existe para o gráfico de risco de viés e para o GRADE, com a regra que vocês adotarem (o comum: baixo só se os quatro domínios forem baixos; alto se algum for alto; incerto nos demais).':
+    'QUADAS-2 does not define an overall judgement. The column exists for the risk-of-bias plot and for GRADE, with the rule you adopt (commonly: low only if all four domains are low; high if any is high; unclear otherwise).',
+  'Perguntas de sinalização: sim, não, incerto ou não se aplica (para perguntas que não cabem na revisão, como o limiar pré-especificado num laudo gerado por IA). Whiting et al., Ann Intern Med 2011;155:529-536.':
+    'Signalling questions: yes, no, unclear or not applicable (for questions that do not fit the review, such as a pre-specified threshold for an AI-generated report). Whiting et al., Ann Intern Med 2011;155:529-536.',
   'Remover formulário': 'Remove form', 'Os campos e as suas edições são apagados. O protocolo não muda.': 'The fields and your edits are deleted. The protocol does not change.', 'Formulário removido.': 'Form removed.',
   'Dicionário de dados (CSV)': 'Data dictionary (CSV)', 'Planilha de extração (CSV)': 'Extraction spreadsheet (CSV)',
   'Campos, por seção': 'Fields, by section',

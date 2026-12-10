@@ -136,12 +136,13 @@ test('formulário: texto do protocolo guardado, só as seções que dizem o que 
 
 test('formulário: QUADAS-2 com o texto original e planilha com n e N separados', () => {
   const q = ex.quadasItems();
-  assert.equal(q.length, 22); assert.equal(q.filter(x => x.id.endsWith('_app')).length, 3, 'fluxo e tempo não tem aplicabilidade');
-  assert.equal(q[1].label, 'Was a consecutive or random sample of patients enrolled?'); assert.deepEqual(q[1].options, ['yes', 'no', 'unclear']);
+  assert.equal(q.length, 23); assert.equal(q.filter(x => x.id.endsWith('_app')).length, 3, 'fluxo e tempo não tem aplicabilidade');
+  assert.equal(q.at(-1).id, 'q2_overall'); assert.deepEqual(q.at(-1).options, ['low', 'high', 'unclear']);
+  assert.equal(q[1].label, 'Was a consecutive or random sample of patients enrolled?'); assert.deepEqual(q[1].options, ['yes', 'no', 'unclear', 'not applicable']);
   const form = ex.cleanForm(FORM);
   const h = ex.templateHeader(form);
   assert.deepEqual(h.slice(0, 7), ['ART', 'Chave BibTeX', 'Título', 'Extraído por', 'Conferido por', 'Configuração (modelo/versão)', 'Configuração principal (sim/não)']);
   assert.ok(h.includes('Reports with ≥ 1 critical error — n [reports_with_1_critical_error_n]') && h.includes('Reports with ≥ 1 critical error — N [reports_with_1_critical_error_N]'));
-  assert.ok(h.includes('Age (years) [age]')); assert.equal(h.length, 7 + 4 + 22);
+  assert.ok(h.includes('Age (years) [age]')); assert.equal(h.length, 7 + 4 + 23); assert.equal(h.at(-1), 'QUADAS-2 Overall risk of bias [q2_overall]');
   assert.ok(!ex.templateHeader(ex.cleanForm({ fields: [{ label: 'X' }], quadas2: false })).some(c => /Configuração|QUADAS/.test(c)));
 });

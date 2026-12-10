@@ -1743,7 +1743,7 @@ async function generateForm(rid, uid, cfg, key) {
 route('GET', `/api/reviews/${ID}/form`, { auth: true }, (c) => {
   const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
   return { form: formOf(ax.r.id), hasProtocol: !!db.prepare('SELECT 1 FROM review_protocol WHERE review_id=?').get(ax.r.id), ai: apiKeys.aiConfig(ax.r.id),
-    quadas2: extraction.QUADAS2, quadasItems: extraction.quadasItems() };
+    quadas2: extraction.QUADAS2, quadasOverall: extraction.OVERALL, quadasItems: extraction.quadasItems() };
 });
 route('POST', `/api/reviews/${ID}/form`, { auth: true }, (c) => {
   const ax = access(c.user, Number(c.params[0])); needAdmin(ax);

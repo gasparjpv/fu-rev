@@ -66,7 +66,11 @@ const QUADAS2 = [
       'Did patients receive the same reference standard?', 'Were all patients included in the analysis?'],
     bias: 'Could the patient flow have introduced bias?', applicability: null },
 ];
-const Q_SIGNAL = ['yes', 'no', 'unclear'], Q_JUDGE = ['low', 'high', 'unclear'];
+// "not applicable": o QUADAS-2 prevê adaptar as perguntas à revisão (ex.: limiar pré-especificado não se aplica a laudos gerados).
+const Q_SIGNAL = ['yes', 'no', 'unclear', 'not applicable'], Q_JUDGE = ['low', 'high', 'unclear'];
+// O QUADAS-2 não define julgamento geral; a coluna existe para o robvis e para o GRADE, com a regra que a revisão adotar.
+const OVERALL = { id: 'q2_overall', label: 'Overall risk of bias',
+  help: 'QUADAS-2 does not define an overall rating; apply the rule set by the review authors (commonly: low only if all four domains are low, high if any domain is high, otherwise unclear).' };
 
 // Itens do QUADAS-2 como campos (id, rótulo, tipo, opções), na ordem do instrumento.
 function quadasItems() {
@@ -77,6 +81,7 @@ function quadasItems() {
     out.push({ id: `q2_${d.id}_rob`, domain: d.name, label: `Risk of bias: ${d.bias}`, type: 'choice', options: Q_JUDGE });
     if (d.applicability) out.push({ id: `q2_${d.id}_app`, domain: d.name, label: `Applicability: ${d.applicability}`, type: 'choice', options: Q_JUDGE });
   }
+  out.push({ id: OVERALL.id, domain: 'Overall', label: OVERALL.label, type: 'choice', options: Q_JUDGE, help: OVERALL.help });
   return out;
 }
 
@@ -88,7 +93,7 @@ const SCOPE_LABEL = { study: 'Por estudo', config: 'Por modelo/configuração' }
 function dictionaryRows(form) {
   const rows = [['Seção', 'Id', 'Campo', 'Tipo', 'Opções', 'Unidade', 'Obrigatório', 'Nível', 'Orientação', 'Trecho do protocolo']];
   for (const f of form.fields) rows.push([SECTION_LABEL[f.section], f.id, f.label, TYPE_LABEL[f.type], f.options.join(' | '), f.unit, f.required ? 'sim' : 'não', SCOPE_LABEL[f.scope], f.help, f.source]);
-  if (form.quadas2) for (const q of quadasItems()) rows.push(['QUADAS-2: ' + q.domain, q.id, q.label, TYPE_LABEL[q.type], q.options.join(' | '), '', 'sim', SCOPE_LABEL.study, '', '']);
+  if (form.quadas2) for (const q of quadasItems()) rows.push(['QUADAS-2: ' + q.domain, q.id, q.label, TYPE_LABEL[q.type], q.options.join(' | '), '', 'sim', SCOPE_LABEL.study, q.help || '', '']);
   return rows;
 }
 // Cabeçalho da planilha de extração (plano B fora do sistema), com os mesmos identificadores do sistema.
@@ -123,4 +128,4 @@ function protocolText(data) {
   }).filter(Boolean).join('\n\n');
 }
 
-module.exports = { SECTIONS, TYPES, SCOPES, QUADAS2, Q_SIGNAL, Q_JUDGE, cleanForm, quadasItems, dictionaryRows, templateHeader, protocolText };
+module.exports = { SECTIONS, TYPES, SCOPES, QUADAS2, OVERALL, Q_SIGNAL, Q_JUDGE, cleanForm, quadasItems, dictionaryRows, templateHeader, protocolText };

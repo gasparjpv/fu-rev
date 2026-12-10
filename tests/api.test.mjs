@@ -616,7 +616,8 @@ test('formulário de extração: só o admin; à mão ou pela IA a partir do pro
   const g = await j.req('GET', RF + '/form');
   assert.equal(g.status, 200); assert.equal(g.json.form, null); assert.equal(g.json.hasProtocol, false);
   assert.deepEqual(g.json.quadas2.map(x => x.name), ['Patient selection', 'Index test', 'Reference standard', 'Flow and timing']);
-  assert.equal(g.json.quadasItems.length, 22, '4 descrições, 11 perguntas, 4 riscos de viés, 3 aplicabilidades');
+  assert.equal(g.json.quadasItems.length, 23, '4 descrições, 11 perguntas, 4 riscos de viés, 3 aplicabilidades e o geral');
+  assert.equal(g.json.quadasOverall.id, 'q2_overall');
   assert.equal((await d.req('GET', R1 + '/form')).status, 403, 'revisor não abre o formulário');
   assert.equal((await j.req('POST', RF + '/form', {})).status, 400, 'sem IA escolhida');
   await j.req('PUT', RF + '/ai', { provider: 'anthropic', model: 'claude-haiku-5-5', key: 'chave-anthropic-abcd' });
@@ -643,9 +644,11 @@ test('formulário de extração: só o admin; à mão ou pela IA a partir do pro
   assert.equal(p2.json.form.data.fields[0].id, 'country');
   assert.match((await j.req('GET', RF + '/log')).text, /formulario_extracao/);
   const dic = (await j.req('GET', RF + '/export/formulario.csv')).text.trim().split('\r\n');
-  assert.equal(dic.length, 1 + 4 + 22, 'cabeçalho, campos e QUADAS-2');
+  assert.equal(dic.length, 1 + 4 + 23, 'cabeçalho, campos e QUADAS-2');
   assert.match(dic[1], /^\uFEFF?Estudo,country,Country of the study,Texto curto/);
-  assert.match(dic.at(-1), /QUADAS-2: Flow and timing,q2_d4_rob,/);
+  assert.match(dic.at(-2), /QUADAS-2: Flow and timing,q2_d4_rob,/);
+  assert.match(dic.at(-1), /^QUADAS-2: Overall,q2_overall,Overall risk of bias,Escolha única,low \| high \| unclear,.*QUADAS-2 does not define/);
+  assert.match(dic[dic.findIndex(l => l.includes('q2_d2_q2'))], /yes \| no \| unclear \| not applicable/);
   const tpl = (await j.req('GET', RF + '/export/extracao.csv')).text.trim().split('\r\n');
   assert.equal(tpl.length, 1, 'etapa 1: só o cabeçalho');
   assert.match(tpl[0], /^\uFEFF?ART,Chave BibTeX,Título,Extraído por,Conferido por,Configuração/);

@@ -1172,7 +1172,9 @@ async function drawForm(box) {
         el('ol', null, d.questions.map(q => el('li', null, q))),
         el('p', { class: 'meta' }, t('Risco de viés: {q} (baixo, alto, incerto)', { q: d.bias })),
         d.applicability ? el('p', { class: 'meta' }, t('Aplicabilidade: {q} (baixa, alta, incerta)', { q: d.applicability })) : null)),
-        el('p', { class: 'meta' }, 'Perguntas de sinalização: sim, não ou incerto. Whiting et al., Ann Intern Med 2011;155:529-536.'))));
+        el('div', { class: 'q2dom' }, el('b', null, t('{q} (baixo, alto, incerto)', { q: r.quadasOverall.label })),
+          el('p', { class: 'meta' }, 'O QUADAS-2 não define um julgamento geral. A coluna existe para o gráfico de risco de viés e para o GRADE, com a regra que vocês adotarem (o comum: baixo só se os quatro domínios forem baixos; alto se algum for alto; incerto nos demais).')),
+        el('p', { class: 'meta' }, 'Perguntas de sinalização: sim, não, incerto ou não se aplica (para perguntas que não cabem na revisão, como o limiar pré-especificado num laudo gerado por IA). Whiting et al., Ann Intern Med 2011;155:529-536.'))));
 
   const delBtn = el('button', { class: 'btn quiet', type: 'button', onclick: async () => {
     if (!(await confirmDlg('Remover formulário', 'Os campos e as suas edições são apagados. O protocolo não muda.', 'Remover'))) return;
