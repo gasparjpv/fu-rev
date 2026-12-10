@@ -547,6 +547,13 @@ test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async
   assert.match((await j.req('GET', R + '/log')).text, /texto_nao_obtido_desfeito/);
   // Síntese (etapa 3): sem decisões; todos veem tudo; kit LaTeX (modelo + .bib + rascunho) para o Overleaf.
   assert.equal((await decide(a, ids[0], 'I', { stage: 2 })).status, 200);
+  // Texto completo: publicar exige a leitura completa de todos, e excluir exige o motivo.
+  assert.equal((await j.req('PATCH', R, { published: true })).status, 409, 'falta ler um artigo');
+  assert.equal((await decide(d, ids[1], 'E', { stage: 2 })).status, 200);
+  assert.equal((await decide(a, ids[1], 'E', { stage: 2, codes: ['E1'] })).status, 200);
+  assert.equal((await j.req('GET', R + '/articles')).json.articles.find(x => x.id === ids[1]).status, 'aguardando_revisor', 'exclusão sem motivo não conta');
+  assert.equal((await j.req('PATCH', R, { published: true })).status, 409, 'exclusão sem motivo');
+  assert.equal((await decide(d, ids[1], 'E', { stage: 2, codes: ['E1'] })).status, 200);
   assert.equal((await d.req('POST', '/api/articles/' + ids[0] + '/annotations', { page: 2, quote: 'Acurácia ≥ 90% & custo_baixo', note: 'Útil {na} discussão' })).status, 200);
   assert.equal((await j.req('GET', R + '/export/latex.zip?modelo=generico')).status, 409, 'só na síntese');
   assert.equal((await j.req('PATCH', R, { published: true })).status, 200);
@@ -566,6 +573,7 @@ test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async
   assert.equal((await d.req('GET', '/api/bootstrap')).json.reviews.find(x => x.id === rid).done, null);
   const sy = (await d.req('GET', R + '/synthesis')).json;
   assert.deepEqual([sy.articles, sy.comments, sy.notes, sy.prisma.included, sy.prisma.sought, sy.prisma.screened], [1, 2, 1, 1, 2, 3]);
+  assert.deepEqual([sy.prisma.excludedFullText, sy.prisma.fullTextReasons], [1, [{ code: 'E1', short: 'Animais', n: 1 }]], 'motivo da exclusão no PRISMA');
   assert.ok(sy.templates.some(x => x.id === 'elsevier'));
   assert.equal((await d.req('GET', R + '/export/latex.zip?modelo=nada')).status, 400);
   const zr = await fetch(BASE + R + '/export/latex.zip?modelo=elsevier&para=overleaf', { headers: { Cookie: d.cookie, 'Accept-Encoding': 'gzip' } });
@@ -725,7 +733,7 @@ test('pendências: cada um vê só as suas; o revisor comum nunca vê desempates
   assert.deepEqual((await j.req('POST', R + '/stages', {})).json, { stage: 2, articles: 2 });
   pj = await P(j);
   assert.equal(pj.stage, 2); assert.deepEqual(kinds(pj), [['mine', 2], ['nopdf', 2]]);
-  assert.deepEqual(pj.people.map(u => [u.name, u.tiebreaker, u.n]), [['Daniel', false, 2], ['Artur', false, 2]], 'no texto completo, quem desempatou também lê');
+  assert.deepEqual(pj.people.map(u => [u.name, u.tiebreaker, u.n]), [['Daniel', false, 2], ['Artur', true, 2]], 'no texto completo, quem desempata também lê tudo');
   assert.deepEqual(kinds(await P(d)), [['mine', 2]], 'PDF é tarefa do admin');
   assert.deepEqual(kinds(await P(a)), [['mine', 2]]);
   assert.equal((await a.req('GET', R)).json.me.tiebreaker, false);
@@ -739,15 +747,45 @@ test('pendências: cada um vê só as suas; o revisor comum nunca vê desempates
   assert.deepEqual(fechada, ['incluido_consenso', 'excluido_desempate', 'duvida_consenso']);
   assert.equal((await j.req('PATCH', R + '/members/' + art, { tiebreaker: false })).status, 200);
   assert.deepEqual(await st1(), fechada);
-  // Texto completo sem desempate: divergência vira "divergente" e não impede publicar; decide-se em colegiado.
-  for (const [aid, dj, dd, da] of [[ids[0], 'I', 'I', 'E'], [ids[2], 'I', 'I', 'I']]) { await decide(j, aid, dj); await decide(d, aid, dd); await decide(a, aid, da); }
-  const st2 = Object.fromEntries((await j.req('GET', R + '/articles')).json.articles.map(x => [x.id, [x.status, !!x.queue]]));
-  assert.deepEqual(st2, { [ids[0]]: ['divergente', false], [ids[2]]: ['incluido_consenso', false] });
+  assert.equal((await j.req('PATCH', R + '/members/' + art, { tiebreaker: true })).status, 200);
+  // Texto completo: o Artur lê tudo às cegas; a decisão dele vale na divergência e no talvez dos dois.
+  const S2 = async (c) => Object.fromEntries((await c.req('GET', R + '/articles')).json.articles.map(x => [x.id, [x.status, !!x.queue]]));
+  for (const [aid, dj, dd] of [[ids[0], 'I', 'E'], [ids[2], 'M', 'M']]) { await decide(j, aid, dj); await decide(d, aid, dd, dd === 'E' ? { codes: ['E1'] } : {}); }
+  await decide(a, ids[0], 'E');
+  assert.deepEqual(await S2(j), { [ids[0]]: ['aguardando_desempate', true], [ids[2]]: ['aguardando_desempate', true] }, 'exclusão do Artur sem motivo ainda não conta');
+  assert.ok(Object.values(await S2(a)).every(([, q]) => !q), 'o desempate não sabe onde houve divergência');
+  assert.deepEqual(kinds(await P(a)), [['mine', 2]]);
+  assert.equal((await j.req('PATCH', R, { published: true })).status, 409, 'falta a leitura do desempate');
+  await decide(a, ids[0], 'E', { codes: ['E1'] }); await decide(a, ids[2], 'I');
+  assert.deepEqual(await S2(j), { [ids[0]]: ['excluido_desempate', true], [ids[2]]: ['incluido_desempate', true] });
   fl = (await j.req('GET', R + '/flow')).json;
-  assert.deepEqual([fl.cur.open, fl.cur.waitTb, fl.cur.maybeAll, fl.cur.included], [0, 0, 1, 1]);
+  assert.deepEqual([fl.cur.full, fl.cur.unread, fl.cur.waitTb, fl.cur.doneTb, fl.cur.maybeAll, fl.cur.included], [true, 0, 0, 2, 0, 1]);
+  assert.deepEqual(fl.cur.people.map(p => [p.name, p.done, p.total]), [['João', 2, 2], ['Daniel', 2, 2], ['Artur', 2, 2]]);
   assert.deepEqual(kinds(await P(j)), [['nopdf', 1], ['publish', 1]]);
+  assert.equal((await j.req('PUT', R + '/stages/2/exclusions/' + ids[0], { code: 'E1' })).status, 409, 'motivos só depois de publicar');
   assert.equal((await j.req('PATCH', R, { published: true })).status, 200);
-  assert.deepEqual(kinds(await P(j)), [['nopdf', 1], ['maybe', 1]]);
+  // Motivos para o PRISMA: automático (o do desempate, que decidiu), trocável pelo admin.
+  const EX = R + '/stages/2/exclusions';
+  let ex = (await j.req('GET', EX)).json.exclusions;
+  assert.deepEqual(ex.map(e => [e.id, e.auto, e.chosen, e.code]), [[ids[0], 'E1', null, 'E1']]);
+  assert.equal((await d.req('GET', EX)).status, 403);
+  assert.equal((await j.req('PUT', EX + '/' + ids[0], { code: 'I1' })).status, 400, 'só critério de exclusão');
+  assert.equal((await j.req('PUT', EX + '/' + ids[2], { code: 'E1' })).status, 404, 'o artigo não foi excluído');
+  assert.equal((await j.req('PUT', EX + '/' + ids[0], { code: 'E1' })).json.exclusion.chosen, 'E1');
+  assert.match((await j.req('GET', R + '/log')).text, /motivo_exclusao/);
+  // Um talvez/incluído deixado de fora fica sem motivo: bloqueia o início da síntese até o admin escolher.
+  assert.equal((await j.req('PUT', R + '/stages/3/picks/' + ids[2], { pick: false })).status, 200);
+  fl = (await j.req('GET', R + '/flow')).json;
+  assert.deepEqual(fl.cur.reasons, { excluded: 2, missing: 1, chosen: 1 });
+  assert.deepEqual(kinds(await P(j)), [['nopdf', 1], ['reason', 1]]);
+  assert.equal((await j.req('POST', R + '/stages', {})).status, 400, 'nenhum artigo para a síntese');
+  assert.equal((await j.req('PUT', R + '/stages/3/picks/' + ids[2], { pick: null })).status, 200);
+  assert.equal((await j.req('PUT', R + '/stages/3/picks/' + ids[0], { pick: true })).status, 200);
+  assert.equal((await j.req('PUT', R + '/stages/3/picks/' + ids[2], { pick: false })).status, 200);
+  assert.equal((await j.req('POST', R + '/stages', {})).status, 409, 'excluído sem motivo');
+  assert.equal((await j.req('PUT', EX + '/' + ids[2], { code: 'E1' })).status, 200);
+  assert.match((await j.req('GET', R + '/export/decisoes.csv?stage=2')).text, /Motivo da exclusão \(PRISMA\)/);
+  assert.deepEqual((await j.req('POST', R + '/stages', {})).json, { stage: 3, articles: 1 });
   assert.equal((await j.req('DELETE', R, { confirm: 'Pendências' })).status, 200);
 });
 

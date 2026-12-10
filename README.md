@@ -33,7 +33,7 @@ O sistema guarda várias revisões ao mesmo tempo. Cada uma tem seus próprios a
 |---|---|---|
 | Admin master | o sistema todo | vê e administra todas as revisões; cria, desativa e redefine contas (aba Contas) |
 | Administrador | uma revisão | gerencia pessoas, critérios, importação, duplicados, publicação e CSVs; é o único que vê o log; por padrão também faz triagem (dá para desmarcar) e pode atuar em nome de um revisor |
-| Revisor | uma revisão | decide Incluir, Excluir ou Talvez com os códigos dos critérios; o de desempate decide só os conflitos da etapa 1 e, no texto completo, lê e decide como os demais |
+| Revisor | uma revisão | decide Incluir, Excluir ou Talvez com os códigos dos critérios; o de desempate decide os conflitos (na etapa 1, só eles; no texto completo, lê e decide todos os artigos às cegas) |
 | Visualizador | uma revisão | acompanha tudo (decisões, comentários, situação e resumo), sem alterar nada e sem contar no consenso |
 
 - Ao entrar, a pessoa vê só as revisões em que tem papel. Qualquer pessoa pode criar uma revisão nova e fica como administradora dela.
@@ -76,18 +76,24 @@ A IA entra só para ler protocolos; ela copia o texto do documento e não escrev
 | Quem | O que vê antes de publicar | Depois de publicar |
 |---|---|---|
 | Revisor | só as próprias decisões, códigos e comentários | tudo de todos, com a situação final |
-| Revisor de desempate | idem, mais a **fila de desempate** (artigos em que os demais divergiram), sem ver quem votou o quê | tudo |
+| Revisor de desempate | idem; na etapa 1, mais a **fila de desempate** (artigos em que os demais divergiram), sem ver quem votou o quê; no texto completo, nem a fila | tudo |
 | Administrador e visualizador | tudo sempre | tudo |
 
-- Situação final: consenso entre os revisores comuns; havendo divergência, na etapa 1 vale a decisão de quem é de desempate.
-  No texto completo não há desempate: todos leem e decidem, e o artigo em que divergirem fica "divergente", decidido em colegiado
-  depois de publicar, como os talvez. Quem triou cada etapa e com que papel fica guardado ao iniciar a seguinte: mudar o papel
-  depois não altera o resultado de uma etapa encerrada.
+- Situação final: consenso entre os revisores comuns; havendo divergência, vale a decisão de quem é de desempate (protocolo:
+  "records with discordant decisions will be referred to a third reviewer, whose decision is final").
+  No texto completo, o revisor de desempate lê e decide **todos** os artigos sem ver as decisões dos outros; a decisão dele vale
+  onde os revisores divergem ou ficam ambos no talvez. Publicar e iniciar a síntese exigem a leitura completa de todos.
+  Quem triou cada etapa e com que papel fica guardado ao iniciar a seguinte: mudar o papel depois não altera o resultado de
+  uma etapa encerrada.
+- **Motivos no texto completo:** excluir exige um código de exclusão (sem ele a decisão não conta). Depois de publicar, cada
+  artigo excluído recebe um motivo para o fluxograma PRISMA: o automático é o primeiro código de exclusão de quem decidiu o artigo,
+  e o admin pode trocar (Etapas → Motivos das exclusões). Sem motivo para todos, a síntese não começa. Os motivos vão para o
+  CSV de decisões e para o kit LaTeX (`\prismaMotivosTexto`).
 - **Pendências:** o botão no topo da revisão mostra o que falta do lado de cada um na etapa atual (decisões, desempates; para o admin, PDFs, talvez a decidir, publicação e andamento dos revisores), com link para a triagem já filtrada. Segue as mesmas regras de visibilidade, inclusive no "Ver como".
 - O servidor aplica as regras de visibilidade: o que não pode ser visto nem sai pela API. Quem não participa de uma revisão recebe "não encontrada".
 
 Etapas: **1. Título e resumo** → **2. Texto completo** (PDFs, leitor com anotações e ficha de leitura, "texto completo não obtido") → **3. Síntese**.
-No leitor de PDF, a decisão é só Incluir, Excluir ou Talvez, sem motivo. A **ficha de leitura** traz nome, autores e ID LaTeX
+No leitor de PDF, decide-se Incluir, Excluir ou Talvez; ao excluir, escolhe-se o motivo. A **ficha de leitura** traz nome, autores e ID LaTeX
 do artigo e um campo para cada parte (objetivo, contribuições, dataset, metodologia, resultados, achados principais, discussão,
 limitações): escreve-se no campo ou marca-se um trecho do PDF e escolhe-se o campo; cada pessoa tem a sua ficha.
 Só o administrador publica uma etapa e envia os artigos para a seguinte, pela aba **Etapas**: um fluxo passo a passo que marca o que já foi feito, destaca o que falta agora (com o botão certo) e diz o que libera os passos seguintes. Na síntese não há decisões: todos veem
