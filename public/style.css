@@ -552,6 +552,7 @@ dialog .okmsg{color:var(--ink);font-size:15.5px}
   .f select,.seg{width:100%}
   .seg{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
   .seg button{flex:1 0 auto;white-space:nowrap;padding:6px 10px}
+  .btn{white-space:normal;text-align:center}
   .dec-legend{grid-template-columns:repeat(2,auto)}
   .prog{flex-direction:column;align-items:stretch;gap:8px}
   .card{padding:16px 16px 14px 24px}
@@ -661,6 +662,7 @@ h4.sub2{font-size:14px;font-weight:700;margin:22px 0 8px;color:var(--ink)}
 .q2dom{display:flex;flex-direction:column;gap:2px}
 .q2dom ol{margin:4px 0;padding-left:22px;font-size:14px}
 .q2dom .meta{margin:0;font-size:13px}
+@media (max-width:600px){.ffhead{flex-wrap:wrap}.ffhead input.flabel{flex:1 1 100%}.ffacts{margin-left:auto}.ffopts .fld{flex:1 1 100%}.ffopts select{width:100%}}
 @media (max-width:760px){.aimodels{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 
