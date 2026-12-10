@@ -715,6 +715,14 @@ const EN = {
   'Leia antes o protocolo PROSPERO, em Protocolo e IA.': 'First read the PROSPERO protocol, under Protocol and AI.',
   'Envie o formulário.': 'Send the form.', 'Esta revisão ainda não tem formulário de extração.': 'This review has no extraction form yet.',
   'Falta o protocolo.': 'The protocol is missing.',
+  // escolha de revisão (critérios e chaves)
+  'Copiar critérios de outra revisão': 'Copy criteria from another review',
+  'Os critérios da revisão escolhida entram no lugar dos que estão abaixo. Dá para ajustar depois de copiar.': 'The criteria of the chosen review replace the ones below. You can adjust them after copying.',
+  'Copiar de outra revisão…': 'Copy from another review…', 'Copiados de: {r}': 'Copied from: {r}',
+  'Usar as chaves de outra revisão…': 'Use the keys of another review…',
+  'Só aparecem as revisões que você administra e que têm chaves guardadas.': 'Only reviews you administer that have stored keys are listed.',
+  'Chaves: {p}': 'Keys: {p}', 'Usando as chaves de: {r}': 'Using the keys of: {r}', 'Trocar…': 'Change…', 'Não usar': "Don't use",
+  'Copiada da outra revisão': 'Copied from the other review',
 };
 
 function t(s, vars) {

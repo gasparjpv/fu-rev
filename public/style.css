@@ -798,6 +798,15 @@ main.wrap.wide{max-width:1680px}
 .pendlist li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:8px;background:var(--exc-bg);border-left:3px solid var(--exc)}
 .pendlist.people li{background:var(--soft);border-left-color:var(--line-2);padding:6px 12px}
 #dlg h4{margin:14px 0 0;font-size:14px}
+.revpick{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px;max-height:60vh;overflow:auto}
+.revpick button{all:unset;box-sizing:border-box;display:flex;flex-direction:column;gap:2px;width:100%;padding:9px 12px;border-radius:8px;background:var(--soft);cursor:pointer;font-size:14px;line-height:1.35;color:var(--ink);overflow-wrap:anywhere}
+.revpick button:hover{background:var(--line)}
+.revpick button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.revpick small{font-size:12.5px;color:var(--ink2)}
+.copied:empty{display:none}
+.copied{overflow-wrap:anywhere}
+.keysrc{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;padding:8px 12px;margin:10px 0;border-radius:8px;background:var(--soft);font-size:14px;overflow-wrap:anywhere}
+.keysrc > span:first-child{flex:1 1 280px;min-width:0}
 .badge.pend{background:var(--exc-bg);color:var(--exc)}
 @media (max-width:640px){.navside{width:100%}.pendlist li{flex-wrap:wrap}}
 

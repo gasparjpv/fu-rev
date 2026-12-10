@@ -103,6 +103,14 @@ function dialog(title, bodyNodes, buttons) {
   });
 }
 const confirmDlg = (title, msg, okLabel = 'Confirmar') => dialog(title, msg, [{ label: 'Cancelar', value: false }, { label: okLabel, value: true, cls: 'pri' }]);
+// Escolher uma revisão numa lista (títulos longos quebram linha, o que um <select> não faz). Devolve a revisão ou null.
+async function chooseReview(title, intro, reviews, metaOf) {
+  let chosen = null;
+  await dialog(title, [intro ? el('p', { class: 'meta' }, intro) : null,
+    el('ul', { class: 'revpick' }, reviews.map(r => el('li', null, el('button', { type: 'button', onclick: () => { chosen = r; $('#dlg').close(); } },
+      el('b', null, r.name), metaOf ? el('small', null, metaOf(r)) : null))))], [{ label: 'Cancelar', value: null }]);
+  return chosen;
+}
 function randomPw() {
   const a = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; const b = new Uint32Array(14); crypto.getRandomValues(b);
   return [...b].map(x => a[x % a.length]).join('');
@@ -668,11 +676,13 @@ function viewNew(main) {
   const desc = el('textarea', { maxlength: '4000', rows: '3', placeholder: 'Pergunta de pesquisa, PICO, link para o protocolo…' });
   const scr = el('input', { type: 'checkbox', id: 'nscr' }); scr.checked = true;
   const ce = criteriaEditor([]);
-  const copy = S.reviews.length ? el('select', { 'aria-label': 'Copiar critérios de' }, el('option', { value: '' }, 'Começar do zero'), S.reviews.map(r => el('option', { value: r.id }, r.name))) : null;
-  if (copy) copy.addEventListener('change', async () => {
-    if (!copy.value) return;
-    try { ce.set((await api('/api/reviews/' + copy.value)).criteria); toast('Critérios copiados. Ajuste o que precisar.'); } catch (e) { toast(e.message, true); }
-  });
+  const copied = el('p', { class: 'meta copied' });
+  const copy = S.reviews.length ? el('button', { class: 'btn sm', type: 'button', onclick: async () => {
+    const r = await chooseReview('Copiar critérios de outra revisão', 'Os critérios da revisão escolhida entram no lugar dos que estão abaixo. Dá para ajustar depois de copiar.', S.reviews,
+      (x) => [plural(x.articles, 'artigo', 'artigos'), x.stage > 1 ? stageLabel(x.stage) : null, t('Criada em {d}', { d: fmtDay(x.created_at) })].filter(Boolean).join(' · '));
+    if (!r) return;
+    try { ce.set((await api('/api/reviews/' + r.id)).criteria); copied.textContent = t('Copiados de: {r}', { r: r.name }); toast('Critérios copiados. Ajuste o que precisar.'); } catch (e) { toast(e.message, true); }
+  } }, 'Copiar de outra revisão…') : null;
   const kp = newKeysPanel();
   const fromAi = (inp) => { inp.classList.add('ai'); inp.addEventListener('input', () => inp.classList.remove('ai'), { once: true }); };
   const aip = newAiPanel({ keysFrom: () => kp.value().from, onPlan: (d) => {
@@ -701,8 +711,9 @@ function viewNew(main) {
     el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Sobre a revisão'),
       el('div', { class: 'stack-form' }, field('Nome', name), field('Descrição', desc, 'Opcional. Aparece na lista de revisões.'),
         el('label', { class: 'chk', for: 'nscr' }, scr, 'Também vou fazer a triagem (minhas decisões contam no consenso)'))),
-    el('div', { class: 'panel' }, el('div', { class: 'sechead' }, el('h2', { class: 'sec' }, 'Critérios de elegibilidade'), copy ? el('div', { class: 'f' }, el('label', null, 'Copiar de outra revisão'), copy) : null),
+    el('div', { class: 'panel' }, el('div', { class: 'sechead' }, el('h2', { class: 'sec' }, 'Critérios de elegibilidade'), copy),
       el('p', { class: 'meta' }, 'O texto curto aparece nos botões da triagem. O texto do protocolo aparece ao passar o mouse e na legenda. Dá para editar depois, em Configuração.'),
+      copied,
       ce.node),
     kp.node,
     el('div', { class: 'row end' }, el('a', { class: 'btn', href: '#/' }, 'Cancelar'), btn));
@@ -715,15 +726,22 @@ function newKeysPanel() {
   const draw = () => {
     const server = new Set(src.server.filter(x => x.server).map(x => x.provider));
     const copyRev = src.reviews.find(r => String(r.id) === from);
-    const pick = src.reviews.length ? el('select', { 'aria-label': 'Usar as chaves de outra revisão' },
-      el('option', { value: '' }, 'Não, vou informar agora'), src.reviews.map(r => el('option', { value: r.id }, r.name))) : null;
-    if (pick) { pick.value = from; pick.addEventListener('change', () => { from = pick.value; draw(); }); }
+    const choose = async () => {
+      const r = await chooseReview('Usar as chaves de outra revisão', 'Só aparecem as revisões que você administra e que têm chaves guardadas.', src.reviews,
+        (x) => t('Chaves: {p}', { p: x.providers.map(p => (KEY_INFO[p] || { name: p }).name).join(', ') }));
+      if (r) { from = String(r.id); draw(); }
+    };
+    const pick = !src.reviews.length ? null : copyRev
+      ? el('div', { class: 'keysrc' }, el('span', null, t('Usando as chaves de: {r}', { r: copyRev.name })),
+        el('span', { class: 'row' }, el('button', { class: 'btn sm', type: 'button', onclick: choose }, 'Trocar…'),
+          el('button', { class: 'btn quiet sm', type: 'button', onclick: () => { from = ''; draw(); } }, 'Não usar')))
+      : el('div', { class: 'row' }, el('button', { class: 'btn sm', type: 'button', onclick: choose }, 'Usar as chaves de outra revisão…'));
     const rows = Object.entries(KEY_INFO).map(([p, info]) => {
       const isMail = info.type === 'email';
       const inp = inputs[p] || (inputs[p] = el('input', { type: info.type, id: 'nk-' + p, autocomplete: isMail ? 'off' : 'new-password', 'data-1p-ignore': '', 'data-lpignore': 'true', spellcheck: 'false', autocapitalize: 'none', maxlength: '254',
         placeholder: isMail ? 'E-mail de contato' : 'Cole a chave aqui' }));
       const copied = copyRev && copyRev.providers.includes(p);
-      const stat = copied ? el('span', { class: 'stat on' }, t('Copiada de {r}', { r: copyRev.name }))
+      const stat = copied ? el('span', { class: 'stat on' }, 'Copiada da outra revisão')
         : server.has(p) ? el('span', { class: 'stat on' }, 'O servidor já tem uma') : el('span', { class: 'stat off' }, 'Opcional');
       return el('li', { class: 'keyrow' },
         el('div', { class: 'keyhead' }, el('h3', null, info.name), stat),
@@ -735,7 +753,7 @@ function newKeysPanel() {
     });
     put(node, el('h2', { class: 'sec' }, 'Chaves de API para buscar resumos'),
       el('p', null, 'Quando um artigo chega sem resumo no .bib, o sistema procura pelo DOI em quatro bases públicas: OpenAlex, PubMed, Semantic Scholar e Crossref. Todas funcionam sem chave, mas com limites menores; com chave, as buscas falham bem menos. Nenhuma é obrigatória, e dá para mudar depois em Configuração.'),
-      pick ? el('div', { class: 'f' }, el('label', null, 'Usar as chaves de outra revisão'), pick) : null,
+      pick,
       el('ul', { class: 'keylist' }, rows),
       el('p', { class: 'meta' }, 'As chaves ficam guardadas cifradas no servidor e nunca voltam para o navegador.'));
   };

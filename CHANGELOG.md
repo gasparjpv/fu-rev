@@ -18,6 +18,8 @@ Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [
     síntese, com o mesmo ART e a mesma chave BibTeX do sistema e colunas n e N separadas nas proporções.
   - Log: `ia_formulario` (modelo, campos, custo, tempo), `formulario_extracao` (campos novos e removidos), `formulario_removido`.
 - Os adaptadores de IA aceitam texto além de PDF.
+- **Nova revisão:** copiar critérios ou chaves de outra revisão abre uma lista em que os títulos longos quebram linha,
+  no lugar da caixa de seleção que passava da largura da tela.
 
 ## [1.4.1] — 2026-12-10
 
