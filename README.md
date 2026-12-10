@@ -165,6 +165,6 @@ A partir da **v1.0.0** a `main` é estável: cada commit nela corresponde a uma 
 ## Estrutura
 
 `server.js` API e arquivos estáticos · `db.js` banco, migrações, senhas e carga inicial · `bib.js` leitura de BibTeX · `dedup.js` detecção de duplicados ·
-`abstracts.js` busca de resumos · `apikeys.js` chaves de API · `ai.js` leitura de protocolos com IA · `extraction.js` formulário de extração e QUADAS-2 · `pdfs.js` PDFs do texto completo · `latex.js` pacote LaTeX/Overleaf da síntese ·
+`abstracts.js` busca de resumos · `apikeys.js` chaves de API · `ai.js` leitura de protocolos com IA · `extraction.js` formulário de extração e QUADAS-2 · `prisma.js` fluxograma PRISMA 2020 (SVG e TikZ) · `pdfs.js` PDFs do texto completo · `latex.js` pacote LaTeX/Overleaf da síntese ·
 `templates/latex/` modelos de revista · `templates/prompts/` prompts e esquemas da IA · `public/` interface (`public/manual.js` texto do manual) · `seed/` dados do Rayyan e critérios · `tests/` testes ·
 `scripts/` cópia de produção e comparação antes de deploys.

@@ -124,7 +124,8 @@ const MANUAL = {
         } },
         { ul: [
           ['Sem decisões', 'na síntese não se decide mais nada: a tela reúne os artigos incluídos com os comentários e as anotações de todas as etapas.'],
-          ['Pacote LaTeX', 'abre direto no Overleaf ou baixa em .zip: main.tex no modelo escolhido, referencias.bib e um rascunho em azul-claro com o PRISMA, os comentários e os trechos citados. Com o protocolo lido, vai também a seção de métodos (metodos.tex).'],
+          ['Pacote LaTeX', 'abre direto no Overleaf ou baixa em .zip: main.tex no modelo escolhido, referencias.bib, a figura do fluxograma PRISMA 2020 (prisma.tex, já colocada nos Resultados) e um rascunho em azul-claro com os números do PRISMA, os comentários e os trechos citados. Com o protocolo lido, vai também a seção de métodos (metodos.tex).'],
+          ['Fluxograma PRISMA 2020', 'em Etapas, para o administrador: o diagrama oficial com os números da triagem, que se completa a cada etapa publicada. Baixe em SVG ou PNG para colar no texto, ou copie o código TikZ. O sistema só conhece os registros importados: o total que cada busca trouxe e os duplicados removidos antes (no Rayyan, no Parsifal…) você informa em "Números de antes da importação", e o painel confere se a conta fecha com os registros triados. Na caixa dos incluídos, preprint e versão publicada com o mesmo ART contam como um estudo e dois relatórios.'],
           ['Exportações', 'anotações em CSV e em Markdown (com as citações prontas) e as referências dos artigos anotados em .bib.'],
         ] },
       ] },
@@ -156,6 +157,7 @@ const MANUAL = {
           ['Anotações (CSV e .md) e referências (.bib)', 'em Configuração → Exportação.'],
           ['Log (CSV)', 'todas as alterações da revisão, com quem fez e quando.'],
           ['Formulário', 'dicionário de dados e planilha de extração, em Configuração → Formulário de extração.'],
+          ['Fluxograma PRISMA', 'SVG, PNG e código TikZ, em Etapas.'],
         ] },
       ] },
       { id: 'duvidas', title: 'Dúvidas frequentes', blocks: [
@@ -289,7 +291,8 @@ const MANUAL = {
         } },
         { ul: [
           ['No decisions', 'nothing is decided in the synthesis: the screen gathers the included articles with the comments and annotations of every stage.'],
-          ['LaTeX package', 'opens straight in Overleaf or downloads as .zip: main.tex in the chosen template, referencias.bib and a light-blue draft with PRISMA, comments and quoted passages. With the protocol read, the methods section (metodos.tex) goes too.'],
+          ['LaTeX package', 'opens straight in Overleaf or downloads as .zip: main.tex in the chosen template, referencias.bib, the PRISMA 2020 flow diagram figure (prisma.tex, already placed in the Results) and a light-blue draft with the PRISMA numbers, comments and quoted passages. With the protocol read, the methods section (metodos.tex) goes too.'],
+          ['PRISMA 2020 flow diagram', 'in Stages, for the administrator: the official diagram with the screening numbers, which fills in as each stage is published. Download it as SVG or PNG to paste into your text, or copy the TikZ code. The system only knows the imported records: the total each search returned and the duplicates removed beforehand (in Rayyan, Parsifal…) you enter in "Numbers from before the import", and the panel checks that the sum matches the records screened. In the included box, a preprint and its published version with the same ART count as one study and two reports.'],
           ['Exports', 'annotations as CSV and Markdown (with citations ready) and the references of annotated articles as .bib.'],
         ] },
       ] },
@@ -321,6 +324,7 @@ const MANUAL = {
           ['Annotations (CSV and .md) and references (.bib)', 'in Settings → Export.'],
           ['Log (CSV)', 'every change in the review, with who made it and when.'],
           ['Form', 'data dictionary and extraction spreadsheet, in Settings → Extraction form.'],
+          ['PRISMA flow diagram', 'SVG, PNG and TikZ code, in Stages.'],
         ] },
       ] },
       { id: 'duvidas', title: 'Frequently asked questions', blocks: [

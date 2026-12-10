@@ -35,7 +35,7 @@ const ACTION = {
   decisao: 'Decisão', comentario_criado: 'Comentário', comentario_editado: 'Comentário editado', comentario_removido: 'Comentário removido',
   importacao: 'Importação (Rayyan)', importacao_bib: 'Importação BibTeX', duplicado_marcado: 'Marcado como duplicado', duplicado_desfeito: 'Duplicado restaurado',
   nao_duplicado: 'Não são duplicados', publicacao: 'Publicação', despublicacao: 'Despublicação', revisao_criada: 'Revisão criada', revisao_alterada: 'Revisão alterada',
-  criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI', chaves_api: 'Chaves de API alteradas', ia_config: 'Modelo de IA escolhido', ia_protocolo: 'Protocolo lido com IA', protocolo_editado: 'Protocolo editado', protocolo_removido: 'Protocolo removido', ia_formulario: 'Formulário de extração montado com IA', formulario_extracao: 'Formulário de extração editado', formulario_removido: 'Formulário de extração removido',
+  criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI', chaves_api: 'Chaves de API alteradas', ia_config: 'Modelo de IA escolhido', ia_protocolo: 'Protocolo lido com IA', protocolo_editado: 'Protocolo editado', protocolo_removido: 'Protocolo removido', ia_formulario: 'Formulário de extração montado com IA', formulario_extracao: 'Formulário de extração editado', formulario_removido: 'Formulário de extração removido', prisma_numeros: 'Números do PRISMA alterados',
   usuario_alterado: 'Conta alterada', senha_redefinida: 'Senha redefinida',
   etapa_iniciada: 'Etapa iniciada', etapa_desfeita: 'Início de etapa desfeito', etapa_escolha: 'Escolha para a próxima etapa',
   pdf_anexado: 'PDF anexado', pdf_removido: 'PDF removido', pdfs_buscados: 'PDFs buscados em acesso aberto',
@@ -2022,7 +2022,90 @@ async function viewFlow(main) {
   let f; try { f = await api(R('/flow')); } catch (e) { put(box, el('p', { class: 'err' }, e.message)); return; }
   if (!box.isConnected) return;
   S._flow = f;
-  put(box, el('ol', { class: 'flow' }, [1, 2, SYNTH].map(n => flowStage(n, f))));
+  const pr = el('div', { class: 'panel', id: 'prisma' }, el('h2', { class: 'sec' }, 'Fluxograma PRISMA 2020'), el('p', { class: 'meta' }, 'Carregando…'));
+  put(box, el('ol', { class: 'flow' }, [1, 2, SYNTH].map(n => flowStage(n, f))), pr);
+  drawPrisma(pr);
+}
+
+/* ----- fluxograma PRISMA 2020 (Etapas, admin) ----- */
+// O desenho vem pronto do servidor (SVG); aqui ficam os downloads e os números de antes da importação.
+async function drawPrisma(box) {
+  let r;
+  try { r = await api(R('/prisma')); } catch (e) { put(box, el('h2', { class: 'sec' }, 'Fluxograma PRISMA 2020'), el('p', { class: 'err' }, e.message)); return; }
+  const p = r.prisma, x = p.extra || {};
+  const fig = el('div', { class: 'prismafig' });
+  const svgNode = new DOMParser().parseFromString(r.svg, 'image/svg+xml').documentElement;
+  fig.append(document.importNode(svgNode, true));
+  const num = (v) => Number(v).toLocaleString(LANG);
+  const removed = p.duplicates + p.automation + p.otherRemoved;
+  const check = p.check.ok
+    ? el('p', { class: 'okmsg' }, t('Confere: {a} identificados − {b} removidos antes da triagem = {c}, o mesmo número de registros triados.', { a: num(p.identified), b: num(removed), c: num(p.check.screened) }))
+    : el('p', { class: 'err' }, t('A conta não fecha: {a} identificados − {b} removidos antes da triagem = {c}, mas a triagem tem {d} registros. Confira os números abaixo.', { a: num(p.identified), b: num(removed), c: num(p.check.expected), d: num(p.check.screened) }));
+  const png = async () => {
+    try {
+      const img = new Image();
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(r.svg);
+      await img.decode();
+      const c = document.createElement('canvas'), k = 2;
+      c.width = img.naturalWidth * k; c.height = img.naturalHeight * k;
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      el('a', { href: c.toDataURL('image/png'), download: 'prisma-2020.png' }).click();
+    } catch (e) { toast('Não foi possível gerar o PNG.', true); }
+  };
+  const copyTex = async () => {
+    try {
+      const res = await fetch(R('/export/prisma.tex'), { credentials: 'same-origin', headers: { 'X-Requested-With': 'review-funnel' } });
+      if (!res.ok) throw new Error();
+      await navigator.clipboard.writeText(await res.text());
+      toast('Código TikZ copiado. No LaTeX, carregue \\usepackage{tikz} e \\usetikzlibrary{calc,fit,arrows.meta}.');
+    } catch { toast('Não foi possível copiar.', true); }
+  };
+  // Números de antes da importação: total da busca, por base, registros, duplicados e outros removidos.
+  const numIn = (v, label, ph) => { const i = el('input', { type: 'number', min: '0', step: '1', inputmode: 'numeric', 'aria-label': label, placeholder: ph || '' }); if (v !== null && v !== undefined) i.value = String(v); return i; };
+  const total = numIn(x.total, 'Total de registros das bases', String(p.bySource.reduce((a, d) => a + d.n, 0)));
+  const registers = numIn(x.registers || 0, 'Registros de registros de estudos');
+  const dups = numIn(x.duplicates || 0, 'Duplicados removidos antes da importação');
+  const auto = numIn(x.automation || 0, 'Marcados como inelegíveis por automação');
+  const other = numIn(x.otherRemoved || 0, 'Removidos por outros motivos');
+  let rows = (x.databases || p.bySource).map(d => ({ name: d.name, n: d.n }));
+  const dbBox = el('div', { class: 'prdbs' });
+  const drawDbs = () => put(dbBox, rows.map((d, i) => {
+    const nm = el('input', { type: 'text', maxlength: '100', value: d.name, 'aria-label': 'Base' }), nv = numIn(d.n, t('Registros de {b}', { b: d.name || '…' }));
+    nm.addEventListener('input', () => { d.name = nm.value; }); nv.addEventListener('input', () => { d.n = nv.value; });
+    return el('div', { class: 'prdb' }, nm, nv, el('button', { class: 'btn quiet sm', type: 'button', onclick: () => { rows.splice(i, 1); drawDbs(); } }, 'Remover'));
+  }), el('div', { class: 'row' },
+    el('button', { class: 'btn sm', type: 'button', onclick: () => { rows.push({ name: '', n: 0 }); drawDbs(); dbBox.querySelector('.prdb:last-of-type input').focus(); } }, 'Acrescentar base'),
+    el('button', { class: 'btn quiet sm', type: 'button', onclick: () => { rows = p.bySource.map(d => ({ ...d })); drawDbs(); } }, 'Usar as bases do sistema')));
+  drawDbs();
+  const save = el('button', { class: 'btn pri', type: 'button', onclick: async () => {
+    save.disabled = true;
+    try {
+      await api(R('/prisma'), { method: 'PUT', body: { total: total.value === '' ? null : total.value, databases: rows.map(d => ({ name: d.name, n: d.n === '' ? 0 : d.n })),
+        registers: registers.value, duplicates: dups.value, automation: auto.value, otherRemoved: other.value } });
+      toast('Números do PRISMA salvos.'); drawPrisma(box);
+    } catch (e) { toast(e.message, true); save.disabled = false; }
+  } }, 'Salvar números');
+  const form = el('details', { class: 'prform' }, el('summary', null, 'Números de antes da importação'),
+    el('p', { class: 'meta' }, 'O sistema só conhece os registros importados. O que aconteceu antes (o total que cada busca trouxe e os duplicados tirados no Rayyan, no Parsifal ou no gerenciador de referências) você informa aqui. Tudo fica no log.'),
+    el('div', { class: 'stack-form' },
+      field('Registros identificados nas bases (total)', total, t('Vazio: usa os {n} registros importados.', { n: num(p.bySource.reduce((a, d) => a + d.n, 0)) })),
+      el('div', { class: 'fld' }, el('span', { class: 'flab' }, 'Por base'),
+        el('small', null, 'Os números que vêm do sistema contam cada registro uma vez, já sem os duplicados. Se tiver o número de cada busca, troque aqui.'), dbBox),
+      field('Registros de registros de estudos (ClinicalTrials.gov, ICTRP…)', registers),
+      field('Duplicados removidos antes da importação', dups, p.duplicatesHere ? t('Mais {n} marcados como duplicados aqui no sistema, somados no fluxograma.', { n: num(p.duplicatesHere) }) : null),
+      field('Marcados como inelegíveis por ferramentas de automação', auto),
+      field('Removidos por outros motivos antes da triagem', other)),
+    el('div', { class: 'row' }, save),
+    x.updated_at ? el('p', { class: 'meta' }, t('Última alteração: {n}, {d}.', { n: x.updated_by || '—', d: fmt(x.updated_at) })) : null);
+  if (!x.updated_at && !p.check.ok) form.open = true;
+  const pend = !p.ready.fulltext ? el('p', { class: 'meta' }, 'As caixas tracejadas se completam quando as etapas forem publicadas.') : null;
+  put(box, el('h2', { class: 'sec' }, 'Fluxograma PRISMA 2020'),
+    el('p', null, 'O diagrama oficial do PRISMA 2020, com os números da triagem. Baixe a figura para colar no texto, copie o código TikZ ou use o kit LaTeX da síntese, que já traz a figura em gerado/prisma.tex.'),
+    check, pend, fig,
+    el('div', { class: 'row' }, el('a', { class: 'btn', href: R('/export/prisma.svg'), download: '' }, 'Baixar SVG'),
+      el('button', { class: 'btn', type: 'button', onclick: png }, 'Baixar PNG'),
+      el('button', { class: 'btn', type: 'button', onclick: copyTex }, 'Copiar código TikZ')),
+    form);
 }
 const STEP_STATE = { done: 'Feito', warn: 'Incompleto', now: 'Agora', next: 'Depois' };
 function flowStep(s) {
