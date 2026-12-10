@@ -260,6 +260,7 @@ td.nw{white-space:nowrap;font-variant-numeric:tabular-nums}
 .meta a.g{color:var(--ink2);font-weight:400}
 .tag{display:inline-block;font:600 12.5px var(--ui);padding:2px 10px;border-radius:999px;background:var(--warn-bg);color:var(--warn-ink);margin-left:8px;vertical-align:3px}
 
+.card .meta.warnr{margin-top:8px;font-size:13.5px;color:var(--ink);font-weight:600;padding:6px 10px;border-left:3px solid var(--exc);background:var(--soft);border-radius:6px}
 .card .meta.lock{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:13.5px;color:var(--ink2)}
 .card .meta.lock::before{content:'';width:12px;height:12px;flex:none;background:currentColor;-webkit-mask:url(/img/lock.svg) center/contain no-repeat;mask:url(/img/lock.svg) center/contain no-repeat}
 .decbar{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 12px}
@@ -768,6 +769,9 @@ main.wrap.wide{max-width:1680px}
 .pendbtn{display:inline-flex;align-items:center;gap:7px}
 .pendbtn .pcount{min-width:20px;padding:1px 6px;border-radius:999px;background:var(--exc);color:var(--on);font-size:12px;font-weight:700;line-height:18px;text-align:center}
 .pendbtn.has{color:var(--ink);font-weight:600}
+.exlist{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px;max-height:60vh;overflow:auto}
+.exlist li{display:grid;grid-template-columns:1fr minmax(180px,40%);align-items:center;gap:12px;padding:8px 12px;border-radius:8px;background:var(--soft);font-size:14px}
+.exlist li.miss{border-left:3px solid var(--exc)}
 .pendlist{list-style:none;margin:10px 0 14px;padding:0;display:grid;gap:8px}
 .pendlist li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:8px;background:var(--exc-bg);border-left:3px solid var(--exc)}
 .pendlist.people li{background:var(--soft);border-left-color:var(--line-2);padding:6px 12px}
@@ -807,6 +811,6 @@ main.wrap.wide{max-width:1680px}
 .fstep.now .fbody p{color:var(--ink)}
 .fbody .row{margin-top:10px}
 .fpeople{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px;max-width:460px}
-.fpeople li{display:grid;grid-template-columns:110px 84px 1fr;align-items:center;gap:10px;font-size:14px}
+.fpeople li{display:grid;grid-template-columns:150px 84px 1fr;align-items:center;gap:10px;font-size:14px}
 @media (max-width:640px){.fstage{padding:14px 14px}.fpeople li{grid-template-columns:1fr auto}.fpeople li>:last-child{grid-column:1/-1}}
 @media (prefers-reduced-motion:no-preference){.fstep.now .fdot{transition:box-shadow .3s var(--ease)}}

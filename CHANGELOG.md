@@ -3,6 +3,20 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.4.1] — 2026-12-10
+
+Etapa 2 alinhada ao protocolo PROSPERO ("records with discordant decisions will be referred to a third reviewer, whose
+decision is final. Reasons for full-text exclusion will be recorded").
+
+- **Texto completo com desempate às cegas:** o revisor de desempate lê e decide todos os artigos, sem a fila de
+  divergências e sem ver as decisões dos outros. A decisão dele vale onde os revisores divergem ou ficam ambos no talvez.
+  Sai o estado "Divergente (decidir em colegiado)" da v1.4.0.
+- Publicar e iniciar a síntese exigem que todos, inclusive o revisor de desempate, tenham lido e decidido todos os artigos.
+- **Motivo obrigatório ao excluir** no texto completo (também no leitor de PDF); sem ele, a decisão não conta.
+- **Motivos das exclusões (PRISMA):** depois de publicar, cada artigo excluído no texto completo recebe um motivo,
+  automático (de quem decidiu) ou escolhido pelo admin em Etapas; sem motivo para todos, a síntese não começa.
+  Os motivos vão para o CSV de decisões, para o log e para o kit LaTeX (`\prismaMotivosTexto`).
+
 ## [1.4.0] — 2026-12-10
 
 - **Protocolos com IA** (Anthropic, OpenAI ou Google, com o modelo escolhido junto com a chave; a tela mostra
@@ -77,4 +91,5 @@ Primeira versão estável.
 | (data do deploy) | 1.1.0 | 177ad3d5f8 | versão no rodapé e no login |
 | (data do deploy) | 1.2.0 | adab614179 | filtro de decisão múltiplo; exportações da síntese |
 | (data do deploy) | 1.2.1 | 5e93c0f6e6 | aviso de desempates pendentes ao iniciar a etapa |
-| (data do deploy) | 1.3.0 | (preencher após o deploy) | aba Etapas e botão Pendências |
+| (data do deploy) | 1.3.0 | 3a0b0cf196 | aba Etapas e botão Pendências |
+| 2026-12-10 | 1.4.0 | b5d237f26d | protocolos com IA, ficha de leitura, texto completo sem desempate |

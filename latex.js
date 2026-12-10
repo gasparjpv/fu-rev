@@ -104,6 +104,8 @@ function preamble(d) {
     macro('Identificados', p.identified), macro('Duplicados', p.duplicates), macro('Triados', p.screened),
     macro('ExcluidosTriagem', p.excludedScreening), macro('Buscados', p.sought), macro('NaoObtidos', p.notRetrieved),
     macro('Avaliados', p.assessed), macro('ExcluidosTexto', p.excludedFullText), macro('Incluidos', p.included),
+    '% Motivos das exclusões no texto completo (um por artigo), para a caixa "Reports excluded" do fluxograma.',
+    macro('MotivosTexto', (p.fullTextReasons || []).map(r => (r.code ? tex(r.code) + ' ' : '') + tex(r.short) + ' (' + r.n + ')').join('; ') || '--'),
     ...(d.protocol ? ['% Tabelas dos métodos (gerado/metodos.tex).', '\\usepackage{tabularx}', '\\usepackage{booktabs}'] : []), ''].join('\n');
 }
 
@@ -163,7 +165,7 @@ function draft(d) {
       + 'As citações já apontam para o referencias.bib. Mova cada parte para a seção do artigo a que pertence e, no fim, apague a linha \\texttt{\\textbackslash input\\{gerado/rascunho\\}} do main.tex.\\par',
     '\\medskip\\textbf{Fluxo PRISMA.} \\prismaIdentificados{} registros identificados; \\prismaDuplicados{} duplicados removidos; '
       + '\\prismaTriados{} triados por título e resumo, com \\prismaExcluidosTriagem{} excluídos; \\prismaBuscados{} buscados em texto completo, '
-      + '\\prismaNaoObtidos{} não obtidos; \\prismaAvaliados{} avaliados, com \\prismaExcluidosTexto{} excluídos; \\prismaIncluidos{} estudos incluídos.\\par',
+      + '\\prismaNaoObtidos{} não obtidos; \\prismaAvaliados{} avaliados, com \\prismaExcluidosTexto{} excluídos (motivos: \\prismaMotivosTexto{}); \\prismaIncluidos{} estudos incluídos.\\par',
     d.articles.length ? '\\medskip\\textbf{Estudos incluídos.} \\cite{' + d.articles.map(a => a.key).join(',') + '}.' : '',
     '\\end{rascunho}', ''];
   for (const a of d.articles) {

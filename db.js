@@ -167,6 +167,16 @@ CREATE TABLE IF NOT EXISTS stage_roles(
   tiebreaker INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(review_id, stage, user_id)
 );
+-- Motivo da exclusão no texto completo escolhido pelo admin (fluxograma PRISMA); sem linha, vale o automático.
+CREATE TABLE IF NOT EXISTS exclusion_reasons(
+  review_id INTEGER NOT NULL REFERENCES reviews(id),
+  stage INTEGER NOT NULL,
+  article_id INTEGER NOT NULL REFERENCES articles(id),
+  code TEXT NOT NULL,
+  user_id INTEGER REFERENCES users(id),
+  ts TEXT NOT NULL,
+  PRIMARY KEY(review_id, stage, article_id)
+);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY,

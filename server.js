@@ -139,28 +139,36 @@ function access(user, rid) {
   const role = m ? m.role : null;
   const canAdmin = !!user.master || role === 'admin';
   const canScreen = !!m && (role === 'reviewer' || (role === 'admin' && !!m.screens));
-  return { r, m, role, canAdmin, canScreen, tiebreaker: !!(m && m.tiebreaker && canScreen && r.stage === TIEBREAK_STAGE), seesAll: canAdmin || role === 'viewer' || !!r.published || r.stage >= SYNTH };
+  return { r, m, role, canAdmin, canScreen, tiebreaker: !!(m && m.tiebreaker && canScreen && r.stage === QUEUE_STAGE), seesAll: canAdmin || role === 'viewer' || !!r.published || r.stage >= SYNTH };
 }
 const needAdmin = (ax) => { if (!ax.canAdmin) throw new HttpError(403, 'Acesso restrito ao administrador desta revisão.'); };
 
-// Desempate só na etapa 1 (título e resumo). No texto completo, todos os que fazem triagem leem e decidem,
-// inclusive quem desempatou a etapa 1; quando divergem, o artigo é decidido em colegiado depois de publicar.
-const TIEBREAK_STAGE = 1;
+// Desempate nas duas etapas de triagem, como no protocolo ("records with discordant decisions will be referred to
+// a third reviewer, whose decision is final"). Na etapa 1, quem desempata trabalha só na fila de divergências
+// (QUEUE_STAGE). No texto completo, lê e decide todos os artigos às cegas, como os demais, e a decisão dele vale
+// quando os revisores primários divergem ou ficam ambos no talvez (blindTb).
+const QUEUE_STAGE = 1;
+const blindTb = (stage) => stage >= 2 && stage < SYNTH;
+// No texto completo, excluir exige motivo ("Reasons for full-text exclusion will be recorded"). Uma exclusão sem
+// código de exclusão fica incompleta: aparece para quem decidiu, mas não conta na situação nem no progresso.
+const needsReason = (stage) => stage >= 2 && stage < SYNTH;
+const hasExclCode = (codes) => (typeof codes === 'string' ? JSON.parse(codes || '[]') : codes || []).some(c => String(c)[0] === 'E');
+const complete = (stage, dec, codes) => !(needsReason(stage) && dec === 'E' && !hasExclCode(codes));
 // Quem faz triagem numa etapa: revisores e admins que também triam, com conta ativa. Numa etapa encerrada,
 // só quem triou nela, com o papel que tinha (stage_roles); na etapa aberta, os membros de agora.
 function screeners(rid, stage) {
   const list = db.prepare(`SELECT u.id,u.name,m.role,m.tiebreaker FROM members m JOIN users u ON u.id=m.user_id
     WHERE m.review_id=? AND u.active=1 AND (m.role='reviewer' OR (m.role='admin' AND m.screens=1)) ORDER BY u.id`).all(rid)
-    .map(s => ({ ...s, tiebreaker: !!s.tiebreaker && stage === TIEBREAK_STAGE }));
+    .map(s => ({ ...s, tiebreaker: !!s.tiebreaker && stage < SYNTH }));
   const snap = db.prepare('SELECT user_id,tiebreaker FROM stage_roles WHERE review_id=? AND stage=?').all(rid, stage);
   if (!snap.length) return list;
-  const was = new Map(snap.map(x => [x.user_id, !!x.tiebreaker && stage === TIEBREAK_STAGE]));
+  const was = new Map(snap.map(x => [x.user_id, !!x.tiebreaker && stage < SYNTH]));
   return list.filter(s => was.has(s.id)).map(s => ({ ...s, tiebreaker: was.get(s.id) }));
 }
-// Papéis de uma etapa: quem decide (primaries), quem desempata (tbs) e se a etapa tem desempate.
+// Papéis de uma etapa: quem decide (primaries), quem desempata (tbs) e se o desempate lê tudo às cegas (full).
 function rolesOf(rid, stage) {
   const users = screeners(rid, stage);
-  return { users, primaries: users.filter(u => !u.tiebreaker).map(u => u.id), tbs: users.filter(u => u.tiebreaker).map(u => u.id), tiebreak: stage === TIEBREAK_STAGE };
+  return { users, primaries: users.filter(u => !u.tiebreaker).map(u => u.id), tbs: users.filter(u => u.tiebreaker).map(u => u.id), full: blindTb(stage) };
 }
 // Guarda quem triou a etapa que se encerra (ao iniciar a seguinte).
 function snapRoles(rid, stage) {
@@ -173,17 +181,16 @@ const membersOf = (rid) => db.prepare(`SELECT u.id,u.name,u.username,u.active,m.
   WHERE m.review_id=? ORDER BY CASE m.role WHEN 'admin' THEN 0 WHEN 'reviewer' THEN 1 ELSE 2 END, u.name`).all(rid)
   .map(u => ({ ...u, active: !!u.active, tiebreaker: !!u.tiebreaker, screens: !!u.screens }));
 
-// tiebreak = false (texto completo): revisores divergentes deixam o artigo "divergente", decidido em colegiado.
-function computeStatus(decs, primaries, tiebreakers, tiebreak = true) {
+// full (texto completo): talvez dos dois primários também vai ao desempate, que leu o artigo às cegas.
+function computeStatus(decs, primaries, tiebreakers, full = false) {
   const got = primaries.map(id => decs[id]).filter(Boolean);
   if (!got.length) return { status: 'pendente', conflict: false };
   if (got.length < primaries.length) return { status: 'aguardando_revisor', conflict: false };
   const set = new Set(got);
-  if (set.size === 1) {
+  if (set.size === 1 && !(full && got[0] === 'M')) {
     const d = got[0];
     return { status: d === 'I' ? 'incluido_consenso' : d === 'E' ? 'excluido_consenso' : 'duvida_consenso', conflict: false };
   }
-  if (!tiebreak) return { status: 'divergente', conflict: false };
   const t = tiebreakers.map(id => decs[id]).find(Boolean);
   if (!t) return { status: 'aguardando_desempate', conflict: true };
   return { status: t === 'I' ? 'incluido_desempate' : t === 'E' ? 'excluido_desempate' : 'talvez_desempate', conflict: true };
@@ -197,17 +204,17 @@ const MAX_STAGE = 3, SYNTH = 3;
 const PASS = new Set(['incluido_consenso', 'incluido_desempate']);
 // Situação final de cada artigo numa etapa (só entre os artigos da etapa; ids = null → todos).
 function stageStatuses(rid, stage, ids) {
-  const { users, primaries, tbs, tiebreak } = rolesOf(rid, stage), scr = new Set(users.map(u => u.id));
+  const { users, primaries, tbs, full } = rolesOf(rid, stage), scr = new Set(users.map(u => u.id));
   const by = new Map();
-  for (const d of db.prepare('SELECT d.article_id,d.user_id,d.dec FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.stage=?').all(rid, stage)) {
-    if (!scr.has(d.user_id)) continue;
+  for (const d of db.prepare('SELECT d.article_id,d.user_id,d.dec,d.codes FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.stage=?').all(rid, stage)) {
+    if (!scr.has(d.user_id) || !complete(stage, d.dec, d.codes)) continue;
     if (!by.has(d.article_id)) by.set(d.article_id, {});
     by.get(d.article_id)[d.user_id] = d.dec;
   }
   const out = new Map(), nr = notRetrieved(rid, stage);
   for (const { id } of db.prepare('SELECT id FROM articles WHERE review_id=? AND dup_of IS NULL').all(rid)) {
     if (ids && !ids.has(id)) continue;
-    out.set(id, nr.has(id) ? 'nao_obtido' : computeStatus(by.get(id) || {}, primaries, tbs, tiebreak).status);
+    out.set(id, nr.has(id) ? 'nao_obtido' : computeStatus(by.get(id) || {}, primaries, tbs, full).status);
   }
   return out;
 }
@@ -216,9 +223,11 @@ const pendingTiebreaks = (rid, stage) => [...stageStatuses(rid, stage, stageMemb
 // Pendências de quem abre a revisão, na etapa atual, cada uma com o filtro que leva à tela certa.
 // Segue a visibilidade: o revisor comum nunca recebe contagem de desempates (revelaria as divergências);
 // o revisor de desempate vê a própria fila; o admin vê as suas e o andamento de cada pessoa.
-const MAYBE_ST = new Set(['duvida_consenso', 'talvez_desempate', 'divergente']);
-const decidedBy = (rid, uid, stage, ids) => db.prepare('SELECT d.article_id FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.user_id=? AND d.stage=?')
-  .all(rid, uid, stage).filter(d => ids.has(d.article_id)).length;
+const MAYBE_ST = new Set(['duvida_consenso', 'talvez_desempate']);
+const decidedBy = (rid, uid, stage, ids) => db.prepare('SELECT d.article_id,d.dec,d.codes FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.user_id=? AND d.stage=?')
+  .all(rid, uid, stage).filter(d => ids.has(d.article_id) && complete(stage, d.dec, d.codes)).length;
+// Leitura completa (texto completo): todos os que fazem triagem, inclusive o desempate, decidiram todos os artigos.
+const unread = (rid, stage, ids) => screeners(rid, stage).reduce((n, s) => n + ids.size - decidedBy(rid, s.id, stage, ids), 0);
 // Números da etapa atual para a aba Etapas (admin): o fluxo passo a passo, do PDF ao início da etapa seguinte.
 function flowOf(ax) {
   const r = ax.r, rid = r.id, stage = r.stage;
@@ -232,9 +241,13 @@ function flowOf(ax) {
     total: ids.size, open: count(s => s === 'pendente' || s === 'aguardando_revisor'), waitTb, doneTb,
     included: count(s => PASS.has(s)), excluded: count(s => s.startsWith('excluido')), maybeAll: count(s => MAYBE_ST.has(s)),
     maybe: [...st].filter(([id, s]) => MAYBE_ST.has(s) && !picks.has(id)).length,
-    people: screeners(rid, stage).map(s => ({ id: s.id, name: s.name, tiebreaker: s.tiebreaker, done: s.tiebreaker ? doneTb : decidedBy(rid, s.id, stage, ids), total: s.tiebreaker ? waitTb + doneTb : ids.size })),
-    pdf: null, next: { num: stage + 1, articles: stageCount(rid, stage + 1) },
+    people: screeners(rid, stage).map(s => { const q = s.tiebreaker && !blindTb(stage); return { id: s.id, name: s.name, tiebreaker: s.tiebreaker, done: q ? doneTb : decidedBy(rid, s.id, stage, ids), total: q ? waitTb + doneTb : ids.size }; }),
+    pdf: null, next: { num: stage + 1, articles: stageCount(rid, stage + 1) }, full: blindTb(stage), reasons: null,
   };
+  if (cur.full) {
+    cur.unread = unread(rid, stage, ids);
+    if (r.published) { const ex = exclusionsOf(rid, stage); cur.reasons = { excluded: ex.length, missing: ex.filter(e => !e.code).length, chosen: ex.filter(e => e.chosen).length }; }
+  }
   if (stage >= 2) {
     const have = new Set(db.prepare('SELECT article_id FROM article_pdfs WHERE review_id=?').all(rid).map(p => p.article_id));
     const withPdf = [...ids].filter(id => have.has(id)).length;
@@ -265,14 +278,17 @@ function pendingOf(ax, user) {
     if (!r.published) {
       for (const s of scr) {
         if (s.id === user.id) continue;
-        const n = s.tiebreaker ? waitTb : ids.size - decided(s.id);
+        const n = s.tiebreaker && !blindTb(stage) ? waitTb : ids.size - decided(s.id);
         if (n > 0) people.push({ id: s.id, name: s.name, tiebreaker: s.tiebreaker, n });
       }
-      if (ids.size && ![...st.values()].some(s => OPEN_ST.has(s))) items.push({ kind: 'publish', n: 1 });
+      if (ids.size && ![...st.values()].some(s => OPEN_ST.has(s)) && !(blindTb(stage) && unread(rid, stage, ids))) items.push({ kind: 'publish', n: 1 });
     } else if (stage < MAX_STAGE) {
       const picks = picksOf(rid, stage + 1);
       const n = [...st].filter(([id, s]) => MAYBE_ST.has(s) && !picks.has(id)).length;
-      items.push(n ? { kind: 'maybe', n } : { kind: 'next', n: 1, num: stage + 1 });
+      const noReason = needsReason(stage) ? exclusionsOf(rid, stage).filter(e => !e.code).length : 0;
+      if (n) items.push({ kind: 'maybe', n });
+      if (noReason) items.push({ kind: 'reason', n: noReason });
+      if (!n && !noReason) items.push({ kind: 'next', n: 1, num: stage + 1 });
     }
   }
   return { stage, items, people, total: items.reduce((s, i) => s + i.n, 0) };
@@ -305,6 +321,34 @@ function toScreen(rid, stage) {
   return new Set([...base].filter(id => !nr.has(id)));
 }
 
+// Excluídos no texto completo (avaliados que não vão para a etapa seguinte), com o motivo para o PRISMA.
+// O motivo automático é o primeiro código de exclusão, na ordem dos critérios, de quem decidiu o artigo
+// (os primários no consenso, o desempate nos demais); o admin pode escolher outro (exclusion_reasons).
+function exclusionsOf(rid, stage) {
+  const ids = toScreen(rid, stage) || new Set(db.prepare('SELECT id FROM articles WHERE review_id=? AND dup_of IS NULL').all(rid).map(a => a.id));
+  const next = stageMembers(rid, stage + 1), st = stageStatuses(rid, stage, ids);
+  const { primaries, tbs } = rolesOf(rid, stage);
+  const order = criteriaOf(rid).filter(c => c.kind === 'E').map(c => c.id);
+  const codes = new Map();
+  for (const d of db.prepare('SELECT d.article_id,d.user_id,d.dec,d.codes FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND d.stage=?').all(rid, stage)) {
+    if (d.dec !== 'E') continue;
+    if (!codes.has(d.article_id)) codes.set(d.article_id, {});
+    codes.get(d.article_id)[d.user_id] = JSON.parse(d.codes);
+  }
+  const chosen = new Map(db.prepare('SELECT article_id,code FROM exclusion_reasons WHERE review_id=? AND stage=?').all(rid, stage).map(r => [r.article_id, r.code]));
+  const arts = new Map(db.prepare('SELECT id,art_code,title FROM articles WHERE review_id=?').all(rid).map(a => [a.id, a]));
+  const out = [];
+  for (const id of ids) {
+    if (next.has(id)) continue;
+    const s = st.get(id), by = codes.get(id) || {};
+    const who = s.endsWith('_consenso') ? primaries : s.endsWith('_desempate') ? tbs : [];
+    const cand = new Set(who.flatMap(u => by[u] || []));
+    const auto = order.find(c => cand.has(c)) || null, ch = chosen.get(id) || null;
+    out.push({ id, art: arts.get(id).art_code, title: arts.get(id).title, status: s, auto, chosen: ch, code: ch || auto, candidates: order.filter(c => cand.has(c)) });
+  }
+  return out.sort((a, b) => a.id - b.id);
+}
+
 // Em nome de quem a ação é feita. Só o admin da revisão escolhe outra pessoa, e ela precisa fazer triagem.
 function targetFor(user, ax, asParam) {
   const id = asParam == null || asParam === '' ? user.id : Number(asParam);
@@ -325,7 +369,7 @@ function articleAccess(user, aid) {
 function buildArticles(ax, target, screener, stage = ax.r.stage) {
   const rid = ax.r.id, all = ax.seesAll || stage < ax.r.stage;
   const members = stageMembers(rid, stage);
-  const { users, primaries, tbs, tiebreak } = rolesOf(rid, stage);
+  const { users, primaries, tbs, full } = rolesOf(rid, stage);
   const scrIds = new Set(users.map(u => u.id));
   const names = Object.fromEntries(db.prepare('SELECT id,name FROM users').all().map(u => [u.id, u.name]));
   const arts = db.prepare("SELECT id,art_code AS art,title,year,journal,doi,source,url,scholar,abstract,authors,bibtex<>'' AS has_bib FROM articles WHERE review_id=? AND dup_of IS NULL ORDER BY id").all(rid)
@@ -355,13 +399,14 @@ function buildArticles(ax, target, screener, stage = ax.r.stage) {
     notes.clear();
     for (const n of db.prepare('SELECT n.article_id FROM annotations n JOIN articles a ON a.id=n.article_id WHERE a.review_id=?').all(rid)) notes.set(n.article_id, (notes.get(n.article_id) || 0) + 1);
   }
-  const canQueue = ax.tiebreaker || ax.canAdmin || ax.role === 'viewer' || !!(screener && screener.tiebreaker);
+  // No texto completo o desempate lê às cegas: a fila de divergências só aparece para quem já vê tudo.
+  const canQueue = ax.tiebreaker || ax.canAdmin || ax.role === 'viewer' || !!(screener && screener.tiebreaker && !full);
   // Quem passa para a etapa seguinte (só para quem vê a situação final de todos).
   const picks = all && stage < MAX_STAGE ? picksOf(rid, stage + 1) : null;
   return arts.map(a => {
     const m = byArt.get(a.id) || {};
     const un = nr.get(a.id);
-    const st = un ? { status: 'nao_obtido', conflict: false } : computeStatus(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.dec])), primaries, tbs, tiebreak);
+    const st = un ? { status: 'nao_obtido', conflict: false } : computeStatus(Object.fromEntries(Object.entries(m).filter(([, v]) => complete(stage, v.dec, v.codes)).map(([k, v]) => [k, v.dec])), primaries, tbs, full);
     const mine = screener && m[target.id] ? { dec: m[target.id].dec, codes: JSON.parse(m[target.id].codes), updated_at: m[target.id].updated_at } : null;
     const p = pdfs.get(a.id);
     const o = { ...a, mine, unavailable: un ? { reason: un.reason, by: un.user_id, at: un.ts } : null, comments: comByArt.get(a.id) || [], pdf: p ? { name: p.filename, size: p.size, source: p.source, by: p.uploaded_by, at: p.uploaded_at } : null, notes: notes.get(a.id) || 0 };
@@ -383,7 +428,7 @@ function reviewSummary(user, r) {
   const screens = !!m && (m.role === 'reviewer' || (m.role === 'admin' && !!m.screens));
   const done = screens && r.stage !== SYNTH ? db.prepare('SELECT d.article_id FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND a.dup_of IS NULL AND d.user_id=? AND d.stage=?').all(r.id, user.id, r.stage).filter(d => !members || members.has(d.article_id)).length : null;
   const people = db.prepare('SELECT COUNT(*) n FROM members m JOIN users u ON u.id=m.user_id WHERE m.review_id=? AND u.active=1').get(r.id).n;
-  return { id: r.id, name: r.name, description: r.description, published: !!r.published, stage: r.stage, created_at: r.created_at, role: m ? m.role : null, tiebreaker: !!(m && m.tiebreaker && r.stage === TIEBREAK_STAGE), screens, articles: n, done, people, pending: pendingOf(access(user, r.id), user).total };
+  return { id: r.id, name: r.name, description: r.description, published: !!r.published, stage: r.stage, created_at: r.created_at, role: m ? m.role : null, tiebreaker: !!(m && m.tiebreaker && r.stage === QUEUE_STAGE), screens, articles: n, done, people, pending: pendingOf(access(user, r.id), user).total };
 }
 function listReviews(user) {
   const rows = user.master ? db.prepare('SELECT * FROM reviews ORDER BY id DESC').all()
@@ -413,6 +458,7 @@ function applyCriteria(rid, list) {
   if (removed.length) {
     const used = new Set();
     for (const d of db.prepare('SELECT d.codes FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=?').all(rid)) for (const x of JSON.parse(d.codes)) used.add(x);
+    for (const e of db.prepare('SELECT code FROM exclusion_reasons WHERE review_id=?').all(rid)) used.add(e.code);
     const inUse = removed.filter(x => used.has(x));
     if (inUse.length) throw bad('Estes critérios já foram usados em decisões e não podem ser removidos: ' + inUse.join(', ') + '. Edite o texto em vez de remover.');
     const del = db.prepare('DELETE FROM criteria WHERE review_id=? AND code=?');
@@ -615,6 +661,12 @@ route('PATCH', `/api/reviews/${ID}`, { auth: true }, (c) => {
   if (b.name !== undefined) { next.name = String(b.name).trim(); if (next.name.length < 3 || next.name.length > 200) throw bad('Nome da revisão: 3 a 200 caracteres.'); }
   if (b.description !== undefined) { next.description = String(b.description).trim(); if (next.description.length > 4000) throw bad('A descrição passa de 4000 caracteres.'); }
   if (b.published !== undefined) next.published = b.published ? 1 : 0;
+  // Texto completo: só publica com a leitura completa de todos (inclusive o desempate) e os desempates resolvidos.
+  if (next.published && !r.published && blindTb(r.stage)) {
+    const ids = toScreen(r.id, r.stage) || new Set();
+    const left = unread(r.id, r.stage, ids), wait = [...stageStatuses(r.id, r.stage, ids).values()].filter(s => OPEN_ST.has(s)).length;
+    if (left || wait) throw new HttpError(409, 'Ainda não dá para publicar: todos os revisores, inclusive o de desempate, precisam ler e decidir todos os artigos (com motivo nas exclusões).');
+  }
   return tx(() => {
     db.prepare('UPDATE reviews SET name=?,description=?,published=? WHERE id=?').run(next.name, next.description, next.published, r.id);
     if (next.name !== r.name || next.description !== r.description) addLog({ actor: c.user.id, review: r.id, action: 'revisao_alterada', detail: { nome_de: r.name, nome_para: next.name, descricao_alterada: next.description !== r.description } });
@@ -644,7 +696,7 @@ route('DELETE', `/api/reviews/${ID}`, { auth: true }, (c) => {
       'DELETE FROM comments WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
       'DELETE FROM annotations WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)', 'DELETE FROM article_fields WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
       'DELETE FROM article_pdfs WHERE review_id=?', 'DELETE FROM stage_roles WHERE review_id=?',
-      'DELETE FROM stage_picks WHERE review_id=?', 'DELETE FROM not_retrieved WHERE review_id=?', 'DELETE FROM dup_ignore WHERE review_id=?', 'DELETE FROM imports WHERE review_id=?', 'DELETE FROM review_keys WHERE review_id=?', 'DELETE FROM review_ai WHERE review_id=?', 'DELETE FROM review_protocol WHERE review_id=?', 'DELETE FROM criteria WHERE review_id=?',
+      'DELETE FROM stage_picks WHERE review_id=?', 'DELETE FROM exclusion_reasons WHERE review_id=?', 'DELETE FROM not_retrieved WHERE review_id=?', 'DELETE FROM dup_ignore WHERE review_id=?', 'DELETE FROM imports WHERE review_id=?', 'DELETE FROM review_keys WHERE review_id=?', 'DELETE FROM review_ai WHERE review_id=?', 'DELETE FROM review_protocol WHERE review_id=?', 'DELETE FROM criteria WHERE review_id=?',
       'DELETE FROM members WHERE review_id=?', 'DELETE FROM articles WHERE review_id=?', 'DELETE FROM reviews WHERE id=?',
     ]) db.prepare(sql).run(r.id);
     addLog({ actor: c.user.id, review: r.id, action: 'revisao_excluida', detail: { nome: r.name, ...counts } });
@@ -1191,8 +1243,18 @@ route('GET', `/api/reviews/${ID}/export/referencias.bib`, { auth: true }, (c) =>
 function prismaCounts(rid) {
   const all = db.prepare('SELECT COUNT(*) n, SUM(dup_of IS NOT NULL) d FROM articles WHERE review_id=?').get(rid);
   const screened = stageCount(rid, 1), sought = stageCount(rid, 2), notRet = notRetrieved(rid, 2).size, included = stageCount(rid, SYNTH);
+  // Motivos das exclusões no texto completo (um por artigo), quando a etapa 2 já tem resultado.
+  const r = db.prepare('SELECT stage,published FROM reviews WHERE id=?').get(rid);
+  const crit = new Map(criteriaOf(rid).map(x => [x.id, x.short]));
+  const reasons = [];
+  if (r.stage > 2 || (r.stage === 2 && r.published)) {
+    const by = new Map();
+    for (const e of exclusionsOf(rid, 2)) by.set(e.code, (by.get(e.code) || 0) + 1);
+    for (const [code, n] of by) reasons.push({ code: code || '', short: code ? crit.get(code) || '' : 'Sem motivo', n });
+    reasons.sort((a, b) => b.n - a.n || a.code.localeCompare(b.code));
+  }
   return { identified: all.n, duplicates: all.d || 0, screened, excludedScreening: screened - sought, sought, notRetrieved: notRet,
-    assessed: sought - notRet, excludedFullText: Math.max(0, sought - notRet - included), included };
+    assessed: sought - notRet, excludedFullText: Math.max(0, sought - notRet - included), included, fullTextReasons: reasons };
 }
 function synthData(ax) {
   const rid = ax.r.id, ids = stageMembers(rid, SYNTH), keys = citeKeys(rid);
@@ -1259,6 +1321,34 @@ route('PUT', `/api/reviews/${ID}/stages/${ID}/picks/${ID}`, { auth: true }, (c) 
     return { in: isIn, pick, count: stageCount(rid, stage) };
   });
 });
+// Motivos das exclusões no texto completo (fluxograma PRISMA): lista e escolha do motivo pelo admin.
+function exclStage(ax, s) {
+  const stage = Number(s);
+  if (!needsReason(stage) || stage > ax.r.stage) throw new HttpError(404, 'Etapa não encontrada.');
+  return stage;
+}
+route('GET', `/api/reviews/${ID}/stages/${ID}/exclusions`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  const stage = exclStage(ax, c.params[1]);
+  return { stage, final: stage < ax.r.stage || !!ax.r.published, exclusions: exclusionsOf(ax.r.id, stage) };
+});
+route('PUT', `/api/reviews/${ID}/stages/${ID}/exclusions/${ID}`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  const rid = ax.r.id, stage = exclStage(ax, c.params[1]), aid = Number(c.params[2]);
+  if (stage === ax.r.stage && !ax.r.published) throw new HttpError(409, 'Os motivos das exclusões são escolhidos depois de publicar os resultados.');
+  const e = exclusionsOf(rid, stage).find(x => x.id === aid);
+  if (!e) throw new HttpError(404, 'Este artigo não foi excluído nesta etapa.');
+  const code = c.body.code == null || c.body.code === '' ? null : String(c.body.code);
+  if (code && !criteriaOf(rid).some(x => x.kind === 'E' && x.id === code)) throw bad('Escolha um critério de exclusão.');
+  if (code === e.chosen) return { changed: false, exclusion: e };
+  return tx(() => {
+    if (code === null) db.prepare('DELETE FROM exclusion_reasons WHERE review_id=? AND stage=? AND article_id=?').run(rid, stage, aid);
+    else db.prepare(`INSERT INTO exclusion_reasons(review_id,stage,article_id,code,user_id,ts) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(review_id,stage,article_id) DO UPDATE SET code=excluded.code,user_id=excluded.user_id,ts=excluded.ts`).run(rid, stage, aid, code, c.user.id, now());
+    addLog({ actor: c.user.id, article: aid, review: rid, action: 'motivo_exclusao', detail: { etapa: stage, de: e.code, para: code || e.auto, automatico: !code } });
+    return { changed: true, exclusion: exclusionsOf(rid, stage).find(x => x.id === aid) };
+  });
+});
 // Texto completo não obtido: o admin tira o artigo da triagem da etapa atual (a partir da 2), com o motivo.
 // As decisões já feitas ficam guardadas; desfazer devolve o artigo à triagem.
 function unavailableTarget(c) {
@@ -1299,6 +1389,10 @@ route('POST', `/api/reviews/${ID}/stages`, { auth: true }, (c) => {
   if (!r.published) throw new HttpError(409, 'Publique os resultados desta etapa antes de iniciar a seguinte.');
   const n = stageCount(r.id, next);
   if (!n) throw bad('Nenhum artigo foi selecionado para a próxima etapa.');
+  if (needsReason(r.stage)) {
+    const miss = exclusionsOf(r.id, r.stage).filter(e => !e.code).length;
+    if (miss) throw new HttpError(409, miss === 1 ? '1 artigo excluído no texto completo está sem motivo: escolha o motivo antes de iniciar a etapa seguinte.' : `${miss} artigos excluídos no texto completo estão sem motivo: escolha os motivos antes de iniciar a etapa seguinte.`);
+  }
   return tx(() => {
     snapRoles(r.id, r.stage);
     db.prepare('UPDATE reviews SET stage=?, published=0 WHERE id=?').run(next, r.id);
@@ -1661,7 +1755,7 @@ route('GET', `/api/reviews/${ID}/export/decisoes.csv`, { auth: true }, (c) => {
   const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
   const rid = ax.r.id, stage = stageFor(ax, c.query.get('stage')), members = stageMembers(rid, stage);
   if (stage >= SYNTH) throw new HttpError(409, 'Na síntese não há decisões: baixe as das etapas anteriores.');
-  const { users, primaries, tbs, tiebreak } = rolesOf(rid, stage);
+  const { users, primaries, tbs, full } = rolesOf(rid, stage);
   const arts = db.prepare('SELECT * FROM articles WHERE review_id=? AND dup_of IS NULL ORDER BY id').all(rid).filter(a => !members || members.has(a.id));
   const by = new Map();
   for (const d of db.prepare('SELECT d.* FROM decisions d JOIN articles a ON a.id=d.article_id WHERE a.review_id=? AND d.stage=?').all(rid, stage)) { if (!by.has(d.article_id)) by.set(d.article_id, {}); by.get(d.article_id)[d.user_id] = d; }
@@ -1673,15 +1767,18 @@ route('GET', `/api/reviews/${ID}/export/decisoes.csv`, { auth: true }, (c) => {
   const nr = notRetrieved(rid, stage);
   if (stage > 1) head.push('Texto completo não obtido (motivo)');
   if (next) head.push('Vai para a etapa ' + (stage + 1));
+  const excl = next && needsReason(stage) && (stage < ax.r.stage || ax.r.published) ? new Map(exclusionsOf(rid, stage).map(e => [e.id, e])) : null;
+  if (excl) head.push('Motivo da exclusão (PRISMA)');
   const rows = [head];
   for (const a of arts) {
     const m = by.get(a.id) || {};
-    const st = nr.has(a.id) ? 'nao_obtido' : computeStatus(Object.fromEntries(Object.entries(m).filter(([k]) => users.some(u => u.id === Number(k))).map(([k, v]) => [k, v.dec])), primaries, tbs, tiebreak).status;
+    const st = nr.has(a.id) ? 'nao_obtido' : computeStatus(Object.fromEntries(Object.entries(m).filter(([k, v]) => users.some(u => u.id === Number(k)) && complete(stage, v.dec, v.codes)).map(([k, v]) => [k, v.dec])), primaries, tbs, full).status;
     const r = [a.art_code, a.rayyan_id, a.bibkey, a.title, a.authors, a.year, a.journal, a.doi, st];
     for (const u of users) { const d = m[u.id]; r.push(d ? { I: 'Incluir', E: 'Excluir', M: 'Talvez' }[d.dec] : '', d ? JSON.parse(d.codes).join('; ') : ''); }
     r.push(nComments.get(a.id) || 0);
     if (stage > 1) r.push(nr.has(a.id) ? nr.get(a.id).reason : '');
     if (next) r.push(next.has(a.id) ? 'sim' : 'não');
+    if (excl) r.push(excl.has(a.id) ? excl.get(a.id).code || '' : '');
     rows.push(r);
   }
   return { __raw: csv(rows), type: 'text/csv; charset=utf-8', name: 'decisoes-' + (ax.r.stage > 1 ? 'etapa' + stage + '-' : '') + fileSafe(ax.r.name) + '.csv' };
