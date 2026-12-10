@@ -962,14 +962,14 @@ function protocolPart(box, prot, st, hasForm) {
   const notesBox = el('div', { class: 'protnotes' });
   const drawNotes = () => {
     if (!data.notes.length) { put(notesBox, el('p', { class: 'meta' }, 'Nenhum ponto pendente.')); return; }
-    put(notesBox, el('p', { class: 'meta' }, 'Frases que só fazem sentido no protocolo. "Aplicar" troca o trecho pela sugestão; o que estiver entre colchetes os autores completam. As pendentes também vão como comentário no topo do metodos.tex.'),
+    put(notesBox, el('p', { class: 'meta' }, 'Frases que só fazem sentido no protocolo. "Aplicar sugestão" troca a frase do texto pela sugestão, que você pode editar antes: complete o que estiver entre colchetes. "Dispensar" mantém a frase como está. Não há pressa: o que depende dos resultados pode ficar pendente até a escrita do artigo, e os pontos pendentes vão como lembrete no topo do metodos.tex.'),
       data.notes.map((n, i) => {
-        const sug = el('textarea', { rows: '2', 'aria-label': 'Sugestão' }); sug.value = n.suggestion;
+        const sug = el('textarea', { rows: '2', 'aria-label': 'Como fica se aplicar' }); sug.value = n.suggestion;
         sug.addEventListener('input', () => { n.suggestion = sug.value; mark(); });
         const sec = PROT_SECTIONS.find(s => s[0] === n.section);
         return el('div', { class: 'protnote' },
           el('div', { class: 'pnhead' }, el('b', null, sec ? sec[1] : n.section), el('span', { class: 'meta' }, n.reason)),
-          el('blockquote', null, n.excerpt), field('Sugestão', sug),
+          el('div', { class: 'pnnow' }, el('span', { class: 'pnlab' }, 'Como está no texto'), el('blockquote', null, n.excerpt)), field('Como fica se aplicar', sug),
           el('div', { class: 'row' },
             el('button', { class: 'btn sm', type: 'button', onclick: () => {
               if (!applyNote(data, n)) { toast('O trecho não foi encontrado no texto (talvez já editado). Edite a seção à mão.', true); return; }
@@ -1054,6 +1054,10 @@ function viewManual(main) {
   const block = (b) => {
     if (b.p) return el('p', null, b.p);
     if (b.tip) return el('p', { class: 'mantip' }, el('b', null, U.tip + ': '), b.tip);
+    if (b.h) return el('h4', { class: 'manh' }, b.h);
+    if (b.table) return el('div', { class: 'mantable' }, el('table', null,
+      el('thead', null, el('tr', null, b.table.head.map(h => el('th', { scope: 'col' }, h)))),
+      el('tbody', null, b.table.rows.map(r => el('tr', null, r.map((c, i) => i ? el('td', { 'data-l': b.table.head[i] }, c) : el('th', { scope: 'row' }, c)))))));
     if (b.ul) return el('ul', { class: 'manlist' }, b.ul.map(x => el('li', null, join(x))));
     if (b.ol) return el('ol', { class: 'manlist' }, b.ol.map(x => el('li', null, join(x))));
     if (b.flow) return el('ol', { class: 'manflow' }, b.flow.map(x => el('li', null, x)));
