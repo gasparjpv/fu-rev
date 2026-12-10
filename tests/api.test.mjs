@@ -810,6 +810,11 @@ test('pendências: cada um vê só as suas; o revisor comum nunca vê desempates
   assert.deepEqual(kinds(await P(d)), [['mine', 2]], 'PDF é tarefa do admin');
   assert.deepEqual(kinds(await P(a)), [['mine', 2]]);
   assert.equal((await a.req('GET', R)).json.me.tiebreaker, false);
+  // O papel continua "revisor de desempate" na etapa 2 (sem fila): no "ver como" do admin e na lista de revisões.
+  assert.equal((await a.req('GET', R)).json.me.tbRole, true);
+  assert.equal((await j.req('GET', R, null, { 'X-View-As': String(art) })).json.me.tbRole, true);
+  assert.equal((await j.req('GET', R, null, { 'X-View-As': String(dan) })).json.me.tbRole, false);
+  assert.equal((await a.req('GET', '/api/reviews')).json.reviews.find(r => R.endsWith('/' + r.id)).tbRole, true);
   assert.equal((await j.req('PUT', '/api/articles/' + ids[0] + '/pdf', { name: 'a.pdf', data: PDF_MIN.toString('base64') })).status, 200);
   assert.deepEqual(kinds(await P(j)), [['mine', 2], ['nopdf', 1]]);
   fl = (await j.req('GET', R + '/flow')).json;
