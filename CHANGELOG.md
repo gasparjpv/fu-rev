@@ -3,6 +3,14 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.5.2] — 2026-12-10
+
+- **Manual:** "Preparar a revisão" detalha a tela Nova revisão campo a campo e o que fazer depois de criar. Duas seções
+  novas: "Qual protocolo usar" (planejamento do Parsifal, protocolo completo PRISMA-P, registro no PROSPERO e checklists
+  PRISMA: o que cada um é, onde entra e o que preenche) e "Ler e atualizar o protocolo" (o que sai da leitura, pontos
+  para os autores, o que muda ao ler outro PDF depois de uma emenda e o que nunca é alterado).
+- O manual ganha tabelas (que empilham as colunas no celular) e subtítulos dentro das seções.
+
 ## [1.5.1] — 2026-12-10
 
 - **Correção do deploy da 1.5.0:** a imagem Docker não levava `extraction.js` (o Dockerfile listava os módulos um a um)
@@ -124,3 +132,4 @@ Primeira versão estável.
 | 2026-12-10 | 1.4.0 | b5d237f26d | protocolos com IA, ficha de leitura, texto completo sem desempate |
 | 2026-12-10 | 1.4.1 | f582585d21 | etapa 2 conforme o protocolo (desempate às cegas, motivos de exclusão) |
 | 2026-12-10 | 1.5.0 | — | não iniciou: faltava `extraction.js` na imagem (corrigido na 1.5.1) |
+| 2026-12-10 | 1.5.1 | fa2b5f1107 | formulário de extração, QUADAS-2 e manual (correção da imagem da 1.5.0) |

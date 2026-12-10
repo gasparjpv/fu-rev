@@ -1054,6 +1054,10 @@ function viewManual(main) {
   const block = (b) => {
     if (b.p) return el('p', null, b.p);
     if (b.tip) return el('p', { class: 'mantip' }, el('b', null, U.tip + ': '), b.tip);
+    if (b.h) return el('h4', { class: 'manh' }, b.h);
+    if (b.table) return el('div', { class: 'mantable' }, el('table', null,
+      el('thead', null, el('tr', null, b.table.head.map(h => el('th', { scope: 'col' }, h)))),
+      el('tbody', null, b.table.rows.map(r => el('tr', null, r.map((c, i) => i ? el('td', { 'data-l': b.table.head[i] }, c) : el('th', { scope: 'row' }, c)))))));
     if (b.ul) return el('ul', { class: 'manlist' }, b.ul.map(x => el('li', null, join(x))));
     if (b.ol) return el('ol', { class: 'manlist' }, b.ol.map(x => el('li', null, join(x))));
     if (b.flow) return el('ol', { class: 'manflow' }, b.flow.map(x => el('li', null, x)));

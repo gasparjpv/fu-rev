@@ -1,7 +1,8 @@
 'use strict';
 /* Manual de instruções (aba Manual). Texto por idioma, em blocos que app.js desenha:
    { p }, { ul: [texto | [termo, descrição]] }, { ol: [...] }, { flow: [...] }, { keys: [[tecla, ação]] },
-   { roles: { admin, reviewer, tiebreaker, viewer } } (tabela "quem faz o quê"; a linha do papel de quem lê fica destacada), { tip }.
+   { roles: { admin, reviewer, tiebreaker, viewer } } (tabela "quem faz o quê"; a linha do papel de quem lê fica destacada), { tip },
+   { h } (subtítulo dentro da seção), { table: { head: [...], rows: [[...]] } } (no celular, cada linha empilha as colunas).
    Ao mudar o comportamento do sistema, atualize aqui nos dois idiomas. */
 const MANUAL = {
   'pt-BR': {
@@ -37,13 +38,51 @@ const MANUAL = {
           tiebreaker: 'Nada a fazer ainda. Ao receber a conta, troque a senha inicial no primeiro acesso.',
           viewer: 'Nada a fazer.',
         } },
+        { h: 'A tela Nova revisão, de cima para baixo' },
         { ol: [
-          ['Criar a revisão', 'em Nova revisão. O PDF do protocolo de planejamento (por exemplo, a exportação do Parsifal) pode preencher nome, descrição e critérios com IA; confira tudo antes de criar. Dá para copiar critérios e chaves de outra revisão.'],
-          ['Critérios', 'cada critério tem um texto curto (vira botão na triagem) e o texto do protocolo (aparece ao passar o mouse). Os códigos (I1, E3…) não mudam ao editar; critérios já usados não podem ser removidos.'],
-          ['Pessoas', 'em Configuração → Pessoas: inclua pelo nome de usuário ou crie a conta ali mesmo, com uma senha inicial que a pessoa troca no primeiro acesso. Marque quem é o revisor de desempate.'],
-          ['Artigos', 'na aba Artigos, envie os arquivos .bib das bases. Referências que parecem duplicadas vêm desmarcadas. Depois, procure duplicados entre os já importados e busque pelo DOI os resumos que faltarem (as chaves de API ficam em Configuração).'],
-          ['Protocolo e formulário', 'em Configuração → Protocolo e IA, envie o PDF completo do protocolo PROSPERO. Ele vira a seção de métodos do artigo e, na primeira leitura, monta também o formulário de extração (veja Extração e qualidade).'],
+          ['Protocolo com IA (opcional)', 'escolha o fornecedor (Anthropic, OpenAI ou Google) e o modelo. Cada cartão mostra o preço e o custo de cada leitura: "medido" quando foi testado com os PDFs do projeto, "estimado" quando não. Cole a chave de API do fornecedor, se o servidor ainda não tiver uma.'],
+          ['Ler protocolo de planejamento (PDF)', 'envie o protocolo de planejamento (veja Qual protocolo usar). A IA copia do documento o nome, a descrição e os critérios de inclusão e exclusão, e escreve só o rótulo curto de cada critério. O que veio da IA fica marcado com uma faixa azul até você editar. O modelo e a chave ficam guardados na revisão e servem depois para o protocolo completo.'],
+          ['Sobre a revisão', 'nome e descrição (a descrição aparece na lista de revisões). Desmarque "Também vou fazer a triagem" se você só vai administrar: as suas decisões deixam de contar no consenso.'],
+          ['Critérios de elegibilidade', 'escreva, cole ou confira o que a IA trouxe. "Copiar de outra revisão…" troca os critérios abaixo pelos da revisão escolhida.'],
+          ['Chaves de API para buscar resumos', 'OpenAlex, PubMed, Semantic Scholar e Crossref (este só pede um e-mail). Nenhuma é obrigatória, mas com chave as buscas falham bem menos. Dá para usar as chaves de outra revisão sua.'],
+          ['Criar revisão', 'você vira administrador e vai direto para a aba Artigos.'],
         ] },
+        { tip: 'Tudo o que se preenche nesta tela pode ser mudado depois, em Configuração. O protocolo de planejamento, porém, só é lido aqui: depois de criada a revisão, os critérios se editam à mão.' },
+        { h: 'Depois de criar' },
+        { ol: [
+          ['Critérios', 'em Configuração → Critérios de elegibilidade. Cada critério tem um texto curto (vira botão na triagem) e o texto do protocolo (aparece ao passar o mouse). Os códigos (I1, E3…) não mudam ao editar; critérios já usados não podem ser removidos.'],
+          ['Pessoas', 'em Configuração → Pessoas: inclua pelo nome de usuário ou crie a conta ali mesmo, com uma senha inicial que a pessoa troca no primeiro acesso. Marque quem é o revisor de desempate.'],
+          ['Artigos', 'na aba Artigos, envie os arquivos .bib das bases. Referências que parecem duplicadas vêm desmarcadas. Depois, procure duplicados entre os já importados e busque pelo DOI os resumos que faltarem.'],
+          ['Protocolo completo', 'em Configuração → Protocolo e IA (veja Ler e atualizar o protocolo). Pode ser feito a qualquer momento, sem mexer na triagem.'],
+        ] },
+      ] },
+      { id: 'protocolos', title: 'Qual protocolo usar', blocks: [
+        { p: 'Uma revisão costuma ter vários documentos de protocolo. O sistema lê dois deles, em momentos diferentes, e cada um preenche uma parte.' },
+        { table: { head: ['Documento', 'O que é', 'Onde entra', 'O que preenche'], rows: [
+          ['Protocolo de planejamento', 'O plano inicial, como a exportação do Parsifal: objetivo, PICOC, perguntas, palavras-chave, bases, critérios de seleção, checklist de qualidade e formulário de extração.', 'Nova revisão → Protocolo com IA, só na criação.', 'Nome, descrição e critérios de inclusão e exclusão. O resto do documento é ignorado.'],
+          ['Protocolo completo (PRISMA-P)', 'O documento detalhado submetido ao PROSPERO, com justificativa, busca, seleção, extração, desfechos, risco de viés e síntese.', 'Configuração → Protocolo e IA, a qualquer momento.', 'Os métodos do artigo (por item do PRISMA 2020), autores, referências, pontos para os autores e, na primeira leitura, o formulário de extração.'],
+          ['Registro no PROSPERO', 'O formulário preenchido no site do PROSPERO, com o número CRD. O PDF do rascunho traz a marca "PREVIEW".', 'Não é enviado ao sistema.', 'Nada. Os campos resumem o protocolo completo, e a marca "PREVIEW" se mistura ao texto. Use o registro para citar o número CRD.'],
+          ['Checklists PRISMA', 'PRISMA-P (o que o protocolo deve ter), PRISMA 2020 (o que o artigo deve relatar) e PRISMA-S (como relatar a busca).', 'Não são enviados.', 'Nada: são guias. O sistema já organiza os métodos pelos itens do PRISMA 2020.'],
+        ] } },
+        { tip: 'Na dúvida, envie em Protocolo e IA o protocolo completo, o mais longo e detalhado: é dele que saem os métodos e o formulário de extração.' },
+      ] },
+      { id: 'protocolo', title: 'Ler e atualizar o protocolo', blocks: [
+        { p: 'Em Configuração → Protocolo e IA. Só o administrador vê esta parte.' },
+        { ol: [
+          ['Modelo de IA', 'confira o modelo escolhido na criação, ou escolha um agora, e clique em Salvar escolha. A chave fica guardada cifrada no servidor.'],
+          ['Ler protocolo PROSPERO (PDF)', 'envie o protocolo completo. A leitura leva de 1 a 2 minutos; na primeira vez, de 2 a 3, porque a IA também monta o formulário de extração.'],
+          ['Conferir os métodos', 'a IA distribui o texto pelos itens de Métodos do PRISMA 2020 e passa os procedimentos para o passado ("will screen" vira "screened"), sem resumir nem traduzir. Seção sem trecho no protocolo fica vazia.'],
+          ['Pontos para os autores', 'frases que só fazem sentido no protocolo (cronograma, "the final review will…", referências a seções numeradas). "Aplicar sugestão" troca a frase pela versão de artigo; o que estiver entre colchetes os autores completam. "Dispensar" só tira o ponto da lista.'],
+          ['Salvar protocolo', 'grava as suas edições. Na síntese, o texto vai para o kit LaTeX como metodos.tex, com os autores, ORCID e afiliações no bloco de autoria.'],
+        ] },
+        { h: 'Atualizar depois de uma emenda' },
+        { ul: [
+          ['Ler outro PDF', 'substitui o texto guardado e as suas edições pelo novo protocolo (o sistema pede confirmação).'],
+          ['O formulário de extração não muda sozinho', 'ao ler outro PDF, o formulário fica como está. Para remontá-lo a partir do novo texto, use "Gerar de novo a partir do protocolo" em Formulário de extração, o que também substitui as edições; ou ajuste os campos à mão.'],
+          ['Os critérios também não', 'se a emenda mexeu na elegibilidade, edite em Configuração → Critérios de elegibilidade.'],
+          ['Registre a emenda', 'no PROSPERO, com data e motivo, e cite-a nos métodos.'],
+        ] },
+        { tip: 'Ler, reler ou remover o protocolo nunca altera artigos, decisões, comentários, critérios, pessoas, PDFs ou etapas. Cada leitura fica no log, com o modelo, o custo e o tempo.' },
       ] },
       { id: 'etapa1', stage: 1, title: 'Etapa 1 · Título e resumo', blocks: [
         { roles: {
@@ -164,13 +203,51 @@ const MANUAL = {
           tiebreaker: 'Nothing to do yet. When you receive your account, change the initial password on first sign-in.',
           viewer: 'Nothing to do.',
         } },
+        { h: 'The New review screen, top to bottom' },
         { ol: [
-          ['Create the review', 'in New review. The planning protocol PDF (for example, the Parsifal export) can fill in the name, description and criteria with AI; check everything before creating. Criteria and keys can be copied from another review.'],
-          ['Criteria', 'each criterion has a short text (a button in screening) and the protocol text (shown on hover). Codes (I1, E3…) do not change when edited; criteria already used cannot be removed.'],
-          ['People', 'in Settings → People: add by username or create the account right there, with an initial password the person changes on first sign-in. Mark who is the tiebreak reviewer.'],
-          ['Articles', 'in the Articles tab, upload the .bib files from the databases. References that look like duplicates come unchecked. Then look for duplicates among those already imported and fetch missing abstracts by DOI (API keys are in Settings).'],
-          ['Protocol and form', 'in Settings → Protocol and AI, upload the full PROSPERO protocol PDF. It becomes the article\'s methods section and, on the first reading, also builds the extraction form (see Extraction and quality).'],
+          ['Protocol with AI (optional)', 'choose the provider (Anthropic, OpenAI or Google) and the model. Each card shows the price and the cost of each reading: "measured" when it was tested with the project PDFs, "estimated" when not. Paste the provider\'s API key if the server does not have one yet.'],
+          ['Read planning protocol (PDF)', 'upload the planning protocol (see Which protocol to use). The AI copies the name, the description and the inclusion and exclusion criteria from the document, and writes only the short label of each criterion. What came from the AI is marked with a blue band until you edit it. The model and key are stored in the review and are used later for the full protocol.'],
+          ['About the review', 'name and description (the description appears in the list of reviews). Uncheck "I will also screen" if you will only administer: your decisions no longer count in the consensus.'],
+          ['Eligibility criteria', 'write, paste or check what the AI brought. "Copy from another review…" replaces the criteria below with those of the chosen review.'],
+          ['API keys for fetching abstracts', 'OpenAlex, PubMed, Semantic Scholar and Crossref (which only asks for an e-mail). None is required, but with keys the searches fail much less. You can use the keys of another review of yours.'],
+          ['Create review', 'you become the administrator and go straight to the Articles tab.'],
         ] },
+        { tip: 'Everything filled in on this screen can be changed later, in Settings. The planning protocol, however, is only read here: once the review exists, criteria are edited by hand.' },
+        { h: 'After creating' },
+        { ol: [
+          ['Criteria', 'in Settings → Eligibility criteria. Each criterion has a short text (a button in screening) and the protocol text (shown on hover). Codes (I1, E3…) do not change when edited; criteria already used cannot be removed.'],
+          ['People', 'in Settings → People: add by username or create the account right there, with an initial password the person changes on first sign-in. Mark who is the tiebreak reviewer.'],
+          ['Articles', 'in the Articles tab, upload the .bib files from the databases. References that look like duplicates come unchecked. Then look for duplicates among those already imported and fetch missing abstracts by DOI.'],
+          ['Full protocol', 'in Settings → Protocol and AI (see Read and update the protocol). It can be done at any time, without touching screening.'],
+        ] },
+      ] },
+      { id: 'protocolos', title: 'Which protocol to use', blocks: [
+        { p: 'A review usually has several protocol documents. The system reads two of them, at different moments, and each fills a different part.' },
+        { table: { head: ['Document', 'What it is', 'Where it goes', 'What it fills'], rows: [
+          ['Planning protocol', 'The initial plan, such as the Parsifal export: goal, PICOC, questions, keywords, databases, selection criteria, quality checklist and extraction form.', 'New review → Protocol with AI, only when creating.', 'Name, description and inclusion and exclusion criteria. The rest of the document is ignored.'],
+          ['Full protocol (PRISMA-P)', 'The detailed document submitted to PROSPERO, with rationale, search, selection, extraction, outcomes, risk of bias and synthesis.', 'Settings → Protocol and AI, at any time.', 'The article\'s methods (by PRISMA 2020 item), authors, references, points for the authors and, on the first reading, the extraction form.'],
+          ['PROSPERO record', 'The form filled in on the PROSPERO website, with the CRD number. The draft PDF carries the "PREVIEW" mark.', 'Not uploaded to the system.', 'Nothing. Its fields summarise the full protocol, and the "PREVIEW" mark mixes with the text. Use the record to cite the CRD number.'],
+          ['PRISMA checklists', 'PRISMA-P (what the protocol should contain), PRISMA 2020 (what the article should report) and PRISMA-S (how to report the search).', 'Not uploaded.', 'Nothing: they are guides. The system already organises the methods by PRISMA 2020 item.'],
+        ] } },
+        { tip: 'When in doubt, upload the full protocol in Protocol and AI, the longest and most detailed one: the methods and the extraction form come from it.' },
+      ] },
+      { id: 'protocolo', title: 'Read and update the protocol', blocks: [
+        { p: 'In Settings → Protocol and AI. Only the administrator sees this part.' },
+        { ol: [
+          ['AI model', 'check the model chosen at creation, or choose one now, and click Save choice. The key is stored encrypted on the server.'],
+          ['Read PROSPERO protocol (PDF)', 'upload the full protocol. Reading takes 1 to 2 minutes; the first time, 2 to 3, because the AI also builds the extraction form.'],
+          ['Check the methods', 'the AI distributes the text across the PRISMA 2020 Methods items and puts procedures in the past tense ("will screen" becomes "screened"), without summarising or translating. A section with no passage in the protocol stays empty.'],
+          ['Points for the authors', 'sentences that only make sense in a protocol (timeline, "the final review will…", references to numbered sections). "Apply suggestion" replaces the sentence with the article version; what is in square brackets the authors complete. "Dismiss" only removes the point from the list.'],
+          ['Save protocol', 'stores your edits. In the synthesis, the text goes into the LaTeX kit as metodos.tex, with authors, ORCID and affiliations in the author block.'],
+        ] },
+        { h: 'Updating after an amendment' },
+        { ul: [
+          ['Read another PDF', 'replaces the stored text and your edits with the new protocol (the system asks for confirmation).'],
+          ['The extraction form does not change by itself', 'when you read another PDF, the form stays as it is. To rebuild it from the new text, use "Generate again from the protocol" in Extraction form, which also replaces the edits; or adjust the fields by hand.'],
+          ['Neither do the criteria', 'if the amendment changed eligibility, edit them in Settings → Eligibility criteria.'],
+          ['Record the amendment', 'in PROSPERO, with date and reason, and cite it in the methods.'],
+        ] },
+        { tip: 'Reading, re-reading or removing the protocol never changes articles, decisions, comments, criteria, people, PDFs or stages. Each reading is logged with the model, cost and time.' },
       ] },
       { id: 'etapa1', stage: 1, title: 'Stage 1 · Title and abstract', blocks: [
         { roles: {
