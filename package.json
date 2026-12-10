@@ -1,6 +1,6 @@
 {
   "name": "triagem-revisao-sistematica",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "private": true,
   "description": "Triagem colaborativa para revisões sistemáticas: título e resumo, texto completo e síntese com exportação LaTeX/Overleaf. Sem dependências externas.",
   "engines": { "node": ">=22.13" },

@@ -3,6 +3,13 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.5.4] — 2026-12-10
+
+- **Backup semanal da produção** (`scripts/backup-semanal.sh`, pelo cron do servidor, domingo 03:30): uma pasta por
+  semana com o banco comprimido e conferido, as decisões em CSV, os PDFs (hard links do que não mudou) e a origem.
+  Ficam as 52 mais novas. `scripts/backup-restaurar.sh` lista os backups e restaura um deles, fazendo antes um backup
+  do estado atual para poder desfazer. Ver "Backup semanal" no README. Não muda nada no sistema.
+
 ## [1.5.3] — 2026-12-10
 
 - **Fluxograma PRISMA 2020** (Etapas, para o administrador): o diagrama oficial com os números da triagem. As caixas das

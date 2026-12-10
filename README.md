@@ -116,6 +116,38 @@ docker run --rm -v <nome-do-volume>:/data -v "$PWD":/out busybox tar czf /out/ba
 docker compose start
 ```
 
+### Backup semanal (servidor)
+
+`scripts/backup-semanal.sh` guarda uma versão por semana, no próprio servidor, sem parar o container nem gravar no
+volume (o banco é copiado com `VACUUM INTO` para o `/tmp` do container e conferido por SHA-256 e `integrity_check`).
+Cada pasta `/var/backups/triagem/AAAA-MM-DD_HHMMSS/` tem:
+
+- `triagem.db.zst`: o banco inteiro (decisões, comentários, anotações, fichas, protocolo, log…), comprimido;
+- `decisoes.csv`: as escolhas de cada pessoa em cada etapa (revisão, ART, título, etapa, usuário, decisão, códigos,
+  data), para comparar semanas sem restaurar nada;
+- `pdfs/`: os PDFs do texto completo (os que não mudaram são hard links da semana anterior e não ocupam espaço);
+- `origem.json`: versão do sistema, SHA-256 do banco e contagem de cada tabela.
+
+`ultimo` aponta para a mais recente; ficam as 52 mais novas (`TRIAGEM_BACKUP_KEEP`). Instalação no servidor:
+
+```bash
+mkdir -p /opt/triagem-backup && cp scripts/backup-*.sh /opt/triagem-backup/   # os dois juntos
+cat > /etc/cron.d/triagem-backup <<'EOF'
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+30 3 * * 0 root [ "$(date +\%Y\%m\%d)" -le 20270315 ] && /opt/triagem-backup/backup-semanal.sh >> /var/backups/triagem/backup.log 2>&1
+EOF
+```
+
+Domingo às 03:30, até a data da condição (para continuar depois, mude a data ou tire a condição). Resultado de cada
+semana em `/var/backups/triagem/backup.log` (uma linha `OK` ou `FALHOU`).
+
+Para voltar atrás: `/opt/triagem-backup/backup-restaurar.sh` lista os backups; `backup-restaurar.sh <pasta>` confere o
+backup, pede que se digite `RESTAURAR`, faz um backup do estado atual, para o container, troca banco e PDFs e sobe o
+container de novo. No fim mostra o comando que desfaz a restauração. Os arquivos crus de antes ficam em
+`/var/backups/triagem/.antes-de-restaurar-<data-hora>/`. Os backups ficam no mesmo disco da produção: para se proteger
+de falha do disco, copie `/var/backups/triagem` para outra máquina de vez em quando.
+
 ### Cópia de produção antes de deploys e testes
 
 Antes de cada deploy (e antes de testar uma mudança que mexe em dados), copie os dados de produção e confira
