@@ -19,6 +19,9 @@ Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [
     síntese, com o mesmo ART e a mesma chave BibTeX do sistema e colunas n e N separadas nas proporções.
   - Log: `ia_formulario` (modelo, campos, custo, tempo), `formulario_extracao` (campos novos e removidos), `formulario_removido`.
 - Os adaptadores de IA aceitam texto além de PDF.
+- **Manual de instruções** (aba Manual, também fora de uma revisão): o caminho da revisão, os papéis e, para cada
+  etapa, quem faz o quê, o que cada tela oferece e o que libera a próxima etapa. Dentro de uma revisão, o manual diz o
+  seu papel e a etapa atual, leva direto a ela e marca a sua linha na tabela de papéis. Em português e inglês.
 - **Nova revisão:** copiar critérios ou chaves de outra revisão abre uma lista em que os títulos longos quebram linha,
   no lugar da caixa de seleção que passava da largura da tela.
 

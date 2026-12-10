@@ -306,8 +306,9 @@ async function start(loginPw) {
 function parseHash() {
   const p = location.hash.replace(/^#\/?/, '').split('/');
   if (p[0] === 'r' && /^\d+$/.test(p[1] || '') && p[2] === 'pdf' && /^\d+$/.test(p[3] || '')) return { rid: Number(p[1]), view: 'leitor', aid: Number(p[3]) };
-  if (p[0] === 'r' && /^\d+$/.test(p[1] || '')) return { rid: Number(p[1]), view: ['triagem', 'resumo', 'etapas', 'log', 'artigos', 'config'].includes(p[2]) ? p[2] : 'triagem' };
+  if (p[0] === 'r' && /^\d+$/.test(p[1] || '')) return { rid: Number(p[1]), view: ['triagem', 'resumo', 'etapas', 'log', 'artigos', 'config', 'manual'].includes(p[2]) ? p[2] : 'triagem' };
   if (p[0] === 'nova') return { view: 'nova' };
+  if (p[0] === 'manual') return { view: 'manual' };
   if (p[0] === 'usuarios') return { view: 'usuarios' };
   return { view: 'home' };
 }
@@ -426,12 +427,14 @@ function tabs() {
   if (!S.rb) {
     const t = [['#/', 'Revisões', 'home']];
     if (S.user.master) t.push(['#/usuarios', 'Contas', 'usuarios']);
+    t.push(['#/manual', 'Manual', 'manual']);
     return t;
   }
   const b = '#/r/' + S.rid + '/';
   const t = [[b + 'triagem', synth() ? 'Síntese' : 'Triagem', 'triagem']];
   if (seesAll() && !synth()) t.push([b + 'resumo', 'Resumo', 'resumo']);
   if (me().canAdmin && !viewing()) t.push([b + 'etapas', 'Etapas', 'etapas'], [b + 'log', 'Log', 'log'], [b + 'artigos', 'Artigos', 'artigos'], [b + 'config', 'Configuração', 'config']);
+  t.push([b + 'manual', 'Manual', 'manual']);
   return t;
 }
 // Seletor "Ver como" na barra superior (só para quem administra a revisão).
@@ -474,7 +477,7 @@ function render() {
   parts.push(main);
   if (S.view !== 'leitor') parts.push(el('footer', { class: 'wrap appfoot' }, verEl()));
   $('#app').replaceChildren(...parts);
-  const views = { home: viewHome, nova: viewNew, usuarios: viewUsers, triagem: viewTriage, resumo: viewResumo, etapas: viewFlow, log: viewLog, artigos: viewArticles, config: viewConfig, leitor: viewPdf };
+  const views = { home: viewHome, nova: viewNew, usuarios: viewUsers, triagem: viewTriage, resumo: viewResumo, etapas: viewFlow, log: viewLog, artigos: viewArticles, config: viewConfig, leitor: viewPdf, manual: viewManual };
   if (S.view !== 'leitor') closePdf();
   views[S.view](main);
 }
@@ -1030,6 +1033,45 @@ function sectionEditor(key, title, blocks, mark) {
       el('small', { class: 'meta' }, 'Tabelas vão como estão; ajuste no LaTeX se precisar.'));
   }) : [el('p', { class: 'meta' }, 'Sem trecho no protocolo. A IA não escreve nada que não esteja no documento.')];
   return el('details', { class: 'protsec' + (blocks.length ? '' : ' empty') }, el('summary', null, title, el('span', { class: 'n' }, blocks.length)), el('div', { class: 'pbody' }, body));
+}
+
+/* ---------- manual de instruções ---------- */
+// Texto em manual.js (por idioma). Dentro de uma revisão, destaca o papel de quem lê e a etapa atual.
+function manualRole() {
+  if (!S.rb) return null;
+  const m = me();
+  if (m.canAdmin) return 'admin';
+  if (m.role === 'viewer') return 'viewer';
+  const u = S.rb.members.find(x => x.id === S.user.id);
+  return u && u.tiebreaker ? 'tiebreaker' : 'reviewer';
+}
+function viewManual(main) {
+  const M = MANUAL[LANG] || MANUAL['pt-BR'], U = M.ui;
+  const role = manualRole(), stage = S.rb ? curStage() : null;
+  const here = role ? M.sections.find(s => s.stage === stage) : null;
+  const goTo = (id) => { const n = document.getElementById('man-' + id); if (n) { n.scrollIntoView({ behavior: 'smooth', block: 'start' }); n.focus({ preventScroll: true }); } };
+  const join = (x) => Array.isArray(x) ? [el('b', null, x[0]), /[.?]$/.test(x[0]) ? ' ' : ': ', x[1]] : x;
+  const block = (b) => {
+    if (b.p) return el('p', null, b.p);
+    if (b.tip) return el('p', { class: 'mantip' }, el('b', null, U.tip + ': '), b.tip);
+    if (b.ul) return el('ul', { class: 'manlist' }, b.ul.map(x => el('li', null, join(x))));
+    if (b.ol) return el('ol', { class: 'manlist' }, b.ol.map(x => el('li', null, join(x))));
+    if (b.flow) return el('ol', { class: 'manflow' }, b.flow.map(x => el('li', null, x)));
+    if (b.keys) return el('ul', { class: 'mankeys' }, b.keys.map(([k, a]) => el('li', null, el('kbd', null, k), a)));
+    if (b.roles) return el('div', { class: 'manroles' }, el('h4', null, U.who), el('table', null, el('tbody', null,
+      ['admin', 'reviewer', 'tiebreaker', 'viewer'].map(r => el('tr', { class: r === role ? 'mine' : null },
+        el('th', { scope: 'row' }, U.roles[r], r === role ? el('span', { class: 'chip ok' }, U.you) : null), el('td', null, b.roles[r]))))));
+    return null;
+  };
+  const toc = el('nav', { class: 'mantoc', 'aria-label': U.toc }, el('b', null, U.toc),
+    el('ol', null, M.sections.map(s => el('li', null, el('button', { type: 'button', class: 'link' + (here && s.id === here.id ? ' here' : ''), onclick: () => goTo(s.id) }, s.title)))));
+  const body = el('div', { class: 'manbody' },
+    el('h2', null, U.title), el('p', { class: 'manintro' }, M.intro),
+    here ? el('div', { class: 'manhere' }, el('span', null, U.here.replace('{papel}', U.roles[role].toLowerCase()).replace('{etapa}', stageLabel(stage))),
+      el('button', { class: 'btn sm', type: 'button', onclick: () => goTo(here.id) }, U.goHere)) : null,
+    M.sections.map(s => el('section', { class: 'mansec' + (here && s.id === here.id ? ' here' : ''), id: 'man-' + s.id, tabindex: '-1' },
+      el('h3', null, s.title), s.blocks.map(block))));
+  main.append(el('div', { class: 'manual' }, toc, body));
 }
 
 /* ---------- formulário de extração (Configuração) ---------- */

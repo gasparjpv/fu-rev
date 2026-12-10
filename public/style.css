@@ -847,3 +847,38 @@ main.wrap.wide{max-width:1680px}
 .fpeople li{display:grid;grid-template-columns:150px 84px 1fr;align-items:center;gap:10px;font-size:14px}
 @media (max-width:640px){.fstage{padding:14px 14px}.fpeople li{grid-template-columns:1fr auto}.fpeople li>:last-child{grid-column:1/-1}}
 @media (prefers-reduced-motion:no-preference){.fstep.now .fdot{transition:box-shadow .3s var(--ease)}}
+
+/* ---------- manual de instruções ---------- */
+.manual{display:grid;grid-template-columns:230px minmax(0,1fr);gap:32px;align-items:start;padding-top:8px}
+.mantoc{position:sticky;top:16px;display:flex;flex-direction:column;gap:8px;font-size:14px}
+.mantoc > b{font-size:12.5px;color:var(--ink2);font-weight:700}
+.mantoc ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.mantoc button.link{all:unset;cursor:pointer;display:block;padding:6px 10px;border-radius:8px;color:var(--ink2);line-height:1.35}
+.mantoc button.link:hover{color:var(--ink);background:var(--soft)}
+.mantoc button.link:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.mantoc button.link.here{color:var(--ink);font-weight:700;box-shadow:inset 3px 0 0 var(--red)}
+.manbody{max-width:78ch}
+.manbody > h2{font:600 28px/1.15 var(--read);margin:0 0 6px}
+.manintro{color:var(--ink2);margin:0 0 16px}
+.manhere{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;padding:10px 14px;margin:0 0 8px;border-radius:var(--r-sm);background:var(--soft);font-size:14.5px}
+.mansec{padding:22px 0 8px;border-top:1px solid var(--line);scroll-margin-top:12px;outline:none}
+.mansec.here > h3::after{content:"";display:inline-block;width:8px;height:8px;margin-left:10px;border-radius:50%;background:var(--red);vertical-align:middle}
+.mansec h3{font:600 21px/1.2 var(--read);margin:0 0 10px}
+.mansec p{margin:10px 0;line-height:1.6}
+.manlist{margin:8px 0;padding-left:22px;display:flex;flex-direction:column;gap:7px;line-height:1.55}
+.manflow{list-style:none;margin:6px 0 14px;padding:0;display:flex;flex-wrap:wrap;gap:6px 4px;align-items:center;font-size:14px}
+.manflow li{background:var(--soft);border-radius:999px;padding:5px 12px;font-weight:600}
+.manflow li + li::before{content:"→";margin:0 8px 0 -2px;color:var(--ink2);font-weight:400}
+.mankeys{list-style:none;margin:6px 0 12px;padding:0;display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px}
+.mankeys kbd{display:inline-block;min-width:26px;margin-right:6px;padding:1px 7px;border:1.5px solid var(--line-2);border-bottom-width:3px;border-radius:6px;font:600 13px/1.5 inherit;text-align:center;background:var(--surface)}
+.manroles{margin:4px 0 12px}
+.manroles h4{font-size:13px;color:var(--ink2);margin:0 0 6px}
+.manroles table{width:100%;border-collapse:collapse;font-size:14.5px}
+.manroles th,.manroles td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
+.manroles th{width:190px;font-weight:600;white-space:nowrap}
+.manroles th .chip{margin-left:6px;min-height:0;padding:1px 8px;border:0;line-height:1.5;cursor:default;vertical-align:1px}
+.manroles tr.mine{background:var(--soft)}
+.manroles tr.mine th{box-shadow:inset 3px 0 0 var(--red)}
+.mantip{background:var(--soft);border-radius:var(--r-sm);padding:10px 14px}
+@media (max-width:820px){.manual{grid-template-columns:minmax(0,1fr);gap:12px}.mantoc{position:static}.mantoc ol{flex-direction:row;overflow-x:auto;scrollbar-width:none;gap:4px}.mantoc li{flex:none}.mantoc button.link{white-space:nowrap;background:var(--soft)}}
+@media (max-width:600px){.manroles tr{display:grid}.manroles th{width:auto;border-bottom:0;padding-bottom:0}}

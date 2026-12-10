@@ -72,6 +72,10 @@ A IA entra só para ler protocolos; ela copia o texto do documento e não escrev
 - Na primeira inicialização, o admin master é criado com `ADMIN_USER`/`ADMIN_PASSWORD`. Se existir `seed/seed.json`, nasce também a revisão importada do Rayyan, com os 557 artigos, decisões, códigos e comentários, e as contas `daniel` e `artur` (senhas geradas, mostradas nos logs uma vez).
 - Bancos criados por versões anteriores (uma revisão só) são migrados automaticamente na inicialização: tudo vira a revisão nº 1, e o antigo administrador vira admin master.
 
+## Manual de instruções
+
+A aba **Manual** (em `#/manual` ou `#/r/<id>/manual`) explica o caminho da revisão, os papéis e cada etapa. Dentro de uma revisão, mostra o papel de quem lê e a etapa atual. O texto fica em `public/manual.js` (português e inglês): ao mudar uma regra de etapa, atualizar também o manual.
+
 ## Como funciona a triagem
 
 | Quem | O que vê antes de publicar | Depois de publicar |
@@ -162,5 +166,5 @@ A partir da **v1.0.0** a `main` é estável: cada commit nela corresponde a uma 
 
 `server.js` API e arquivos estáticos · `db.js` banco, migrações, senhas e carga inicial · `bib.js` leitura de BibTeX · `dedup.js` detecção de duplicados ·
 `abstracts.js` busca de resumos · `apikeys.js` chaves de API · `ai.js` leitura de protocolos com IA · `extraction.js` formulário de extração e QUADAS-2 · `pdfs.js` PDFs do texto completo · `latex.js` pacote LaTeX/Overleaf da síntese ·
-`templates/latex/` modelos de revista · `templates/prompts/` prompts e esquemas da IA · `public/` interface · `seed/` dados do Rayyan e critérios · `tests/` testes ·
+`templates/latex/` modelos de revista · `templates/prompts/` prompts e esquemas da IA · `public/` interface (`public/manual.js` texto do manual) · `seed/` dados do Rayyan e critérios · `tests/` testes ·
 `scripts/` cópia de produção e comparação antes de deploys.
