@@ -628,6 +628,8 @@ h4.sub2{font-size:14px;font-weight:700;margin:22px 0 8px;color:var(--ink)}
 .pnhead .meta{color:var(--warn-ink)}
 .protnote blockquote{margin:0;padding:6px 12px;border-left:3px solid var(--warn-line);font:400 14px/1.5 var(--read);color:var(--ink)}
 .protnote .fld label{color:var(--warn-ink)}
+.pnnow{display:flex;flex-direction:column;gap:5px}
+.pnlab{font-size:13px;font-weight:600;color:var(--warn-ink)}
 .protsecs{display:flex;flex-direction:column;gap:6px}
 .protsec{background:var(--soft);border-radius:var(--r-sm);padding:0 14px}
 .protsec > summary{cursor:pointer;padding:10px 0;font-weight:700;font-size:14.5px;display:flex;align-items:center;gap:8px}

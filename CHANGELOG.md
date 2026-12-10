@@ -10,6 +10,8 @@ Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [
   PRISMA: o que cada um é, onde entra e o que preenche) e "Ler e atualizar o protocolo" (o que sai da leitura, pontos
   para os autores, o que muda ao ler outro PDF depois de uma emenda e o que nunca é alterado).
 - O manual ganha tabelas (que empilham as colunas no celular) e subtítulos dentro das seções.
+- **Pontos para os autores** (Protocolo e IA): cada ponto mostra "Como está no texto" e "Como fica se aplicar", e a
+  explicação diz que o que depende dos resultados pode ficar pendente até a escrita do artigo.
 
 ## [1.5.1] — 2026-12-10
 
