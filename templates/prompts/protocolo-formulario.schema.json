@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["fields", "quadas2", "notes"],
+  "properties": {
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["section", "label", "type", "options", "unit", "required", "scope", "help", "source"],
+        "properties": {
+          "section": { "type": "string", "enum": ["estudo", "populacao", "teste", "referencia", "desfechos", "qualidade", "outros"] },
+          "label": { "type": "string" },
+          "type": { "type": "string", "enum": ["text", "longtext", "number", "proportion", "choice", "multi"] },
+          "options": { "type": "array", "items": { "type": "string" } },
+          "unit": { "type": "string" },
+          "required": { "type": "boolean" },
+          "scope": { "type": "string", "enum": ["study", "config"] },
+          "help": { "type": "string" },
+          "source": { "type": "string" }
+        }
+      }
+    },
+    "quadas2": { "type": "boolean" },
+    "notes": { "type": "array", "items": { "type": "string" } }
+  }
+}

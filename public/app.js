@@ -35,7 +35,7 @@ const ACTION = {
   decisao: 'Decisão', comentario_criado: 'Comentário', comentario_editado: 'Comentário editado', comentario_removido: 'Comentário removido',
   importacao: 'Importação (Rayyan)', importacao_bib: 'Importação BibTeX', duplicado_marcado: 'Marcado como duplicado', duplicado_desfeito: 'Duplicado restaurado',
   nao_duplicado: 'Não são duplicados', publicacao: 'Publicação', despublicacao: 'Despublicação', revisao_criada: 'Revisão criada', revisao_alterada: 'Revisão alterada',
-  criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI', chaves_api: 'Chaves de API alteradas', ia_config: 'Modelo de IA escolhido', ia_protocolo: 'Protocolo lido com IA', protocolo_editado: 'Protocolo editado', protocolo_removido: 'Protocolo removido',
+  criterios_alterados: 'Critérios alterados', membro_adicionado: 'Pessoa adicionada', membro_alterado: 'Papel alterado', membro_removido: 'Pessoa removida', usuario_criado: 'Conta criada', revisao_excluida: 'Revisão excluída', resumos_buscados: 'Resumos buscados pelo DOI', resumo_buscado: 'Resumo de um artigo buscado pelo DOI', chaves_api: 'Chaves de API alteradas', ia_config: 'Modelo de IA escolhido', ia_protocolo: 'Protocolo lido com IA', protocolo_editado: 'Protocolo editado', protocolo_removido: 'Protocolo removido', ia_formulario: 'Formulário de extração montado com IA', formulario_extracao: 'Formulário de extração editado', formulario_removido: 'Formulário de extração removido',
   usuario_alterado: 'Conta alterada', senha_redefinida: 'Senha redefinida',
   etapa_iniciada: 'Etapa iniciada', etapa_desfeita: 'Início de etapa desfeito', etapa_escolha: 'Escolha para a próxima etapa',
   pdf_anexado: 'PDF anexado', pdf_removido: 'PDF removido', pdfs_buscados: 'PDFs buscados em acesso aberto',
@@ -794,7 +794,7 @@ function aiPicker(opts) {
       return el('label', { class: 'aimodel' + (r.checked ? ' on' : ''), for: id }, r,
         el('span', { class: 'aimhead' }, el('b', null, m.name), el('span', { class: 'tier ' + m.tier }, TIER[m.tier])),
         el('span', { class: 'meta' }, t('{a} / {b} US$ por milhão de tokens (entrada / saída)', { a: priceFmt(m.price[0]), b: priceFmt(m.price[1]) })),
-        el('ul', { class: 'aitasks' }, aiTaskLine('Planejamento', m.tasks.planejamento), aiTaskLine('PROSPERO', m.tasks.prospero)),
+        el('ul', { class: 'aitasks' }, aiTaskLine('Planejamento', m.tasks.planejamento), aiTaskLine('PROSPERO', m.tasks.prospero), aiTaskLine('Formulário de extração', m.tasks.formulario)),
         m.verdict ? el('span', { class: 'verdict' }, m.verdict) : null);
     }));
     const stat = ks.set ? t('Configurada: {h}.', { h: ks.hint }) : ks.server ? t('O servidor já tem uma; só preencha para usar outra.') : '';
@@ -876,8 +876,8 @@ function newAiPanel({ onPlan, keysFrom }) {
 
 // Configuração → Protocolo e IA.
 async function drawAi(box) {
-  let st, pr;
-  try { [st, pr] = await Promise.all([api(R('/ai')), api(R('/protocol'))]); }
+  let st, pr, fm;
+  try { [st, pr, fm] = await Promise.all([api(R('/ai')), api(R('/protocol')), api(R('/form'))]); }
   catch (e) { put(box, el('h2', { class: 'sec' }, 'Protocolo e IA'), el('p', { class: 'err' }, e.message)); return; }
   const keys = Object.fromEntries(st.keys.map(k => [k.provider, k]));
   const picker = aiPicker({ providers: st.providers, provider: st.config && st.config.provider, model: st.config && st.config.model, keys });
@@ -897,10 +897,10 @@ async function drawAi(box) {
       } }, 'Remover chave')));
   put(box, el('h2', { class: 'sec' }, 'Protocolo e IA'),
     el('p', null, 'O protocolo completo submetido ao PROSPERO vira a parte metodológica do artigo: a IA distribui o texto pelos itens de Métodos do PRISMA 2020, passa para o passado e aponta as frases que só fazem sentido no protocolo. Você revisa aqui, e o resultado vai para o kit LaTeX como gerado/metodos.tex, com os autores, ORCID e afiliações no bloco de autoria.'),
-    aiPart, el('h3', { class: 'sub' }, 'Protocolo PROSPERO'), protocolPart(box, pr.protocol, st));
+    aiPart, el('h3', { class: 'sub' }, 'Protocolo PROSPERO'), protocolPart(box, pr.protocol, st, !!fm.form));
 }
 
-function protocolPart(box, prot, st) {
+function protocolPart(box, prot, st, hasForm) {
   const wrap = el('div', { class: 'protwrap' });
   const status = el('div', { class: 'aistatus', role: 'status' });
   const upBtn = el('button', { class: prot ? 'btn' : 'btn pri', type: 'button' }, prot ? 'Ler outro PDF' : 'Ler protocolo PROSPERO (PDF)');
@@ -909,10 +909,14 @@ function protocolPart(box, prot, st) {
     if (prot && !(await confirmDlg('Ler outro protocolo', 'O texto atual, com as suas edições, é substituído pelo novo.', 'Ler e substituir'))) return;
     upBtn.disabled = true;
     const m = modelName(st.providers, st.config.provider, st.config.model);
-    put(status, el('p', { class: 'meta' }, t('Lendo {f} com {m}… costuma levar de 1 a 2 minutos.', { f: f.name, m })));
+    // Na primeira leitura o servidor também monta o formulário de extração, o que leva mais um pouco.
+    const msg = hasForm ? 'Lendo {f} com {m}… {s} s (costuma levar de 1 a 2 minutos).' : 'Lendo {f} com {m} e montando o formulário de extração… {s} s (costuma levar de 2 a 3 minutos).';
+    put(status, el('p', { class: 'meta' }, t(msg, { f: f.name, m, s: 0 })));
     try {
-      await runAiJob(R('/protocol'), { name: f.name, data: await fileB64(f) }, (s) => put(status, el('p', { class: 'meta' }, t('Lendo {f} com {m}… {s} s (costuma levar de 1 a 2 minutos).', { f: f.name, m, s }))));
-      toast('Protocolo lido.'); drawAi(box);
+      const r = await runAiJob(R('/protocol'), { name: f.name, data: await fileB64(f) }, (s) => put(status, el('p', { class: 'meta' }, t(msg, { f: f.name, m, s }))));
+      if (r.formError) toast(t('Protocolo lido. O formulário de extração não foi montado: {e}', { e: t(r.formError) }), true);
+      else toast(!hasForm && r.form ? 'Protocolo lido e formulário de extração montado. Confira em Formulário de extração.' : 'Protocolo lido.');
+      drawAi(box); if (FORM_BOX) drawForm(FORM_BOX);
     } catch (e) { put(status, el('p', { class: 'err' }, e.message)); upBtn.disabled = false; }
   });
   upBtn.addEventListener('click', () => file.click());
@@ -1008,6 +1012,167 @@ function sectionEditor(key, title, blocks, mark) {
       el('small', { class: 'meta' }, 'Tabelas vão como estão; ajuste no LaTeX se precisar.'));
   }) : [el('p', { class: 'meta' }, 'Sem trecho no protocolo. A IA não escreve nada que não esteja no documento.')];
   return el('details', { class: 'protsec' + (blocks.length ? '' : ' empty') }, el('summary', null, title, el('span', { class: 'n' }, blocks.length)), el('div', { class: 'pbody' }, body));
+}
+
+/* ---------- formulário de extração (Configuração) ---------- */
+// Campos tirados do protocolo pela IA (ou escritos à mão), revistos aqui; o QUADAS-2 é fixo e só se liga ou desliga.
+let FORM_BOX = null;
+const FORM_SECTIONS = [['estudo', 'Estudo'], ['populacao', 'População'], ['teste', 'Teste índice (modelo)'], ['referencia', 'Padrão de referência'],
+  ['desfechos', 'Desfechos'], ['qualidade', 'Qualidade (outros instrumentos)'], ['outros', 'Outros']];
+const FORM_TYPES = [['text', 'Texto curto'], ['longtext', 'Texto longo'], ['number', 'Número'], ['proportion', 'Proporção (n/N)'], ['choice', 'Escolha única'], ['multi', 'Múltipla escolha']];
+const FORM_SCOPES = [['study', 'Por estudo'], ['config', 'Por modelo/configuração']];
+const selectOf = (pairs, value, label) => { const s = el('select', { 'aria-label': label }, pairs.map(([v, l]) => el('option', { value: v }, l))); s.value = value; return s; };
+
+async function drawForm(box) {
+  let r;
+  try { r = await api(R('/form')); }
+  catch (e) { put(box, el('h2', { class: 'sec' }, 'Formulário de extração'), el('p', { class: 'err' }, e.message)); return; }
+  const status = el('div', { class: 'aistatus', role: 'status' });
+  const canAi = r.hasProtocol && r.ai;
+  const genBtn = el('button', { class: r.form || !canAi ? 'btn' : 'btn pri', type: 'button', disabled: !canAi }, r.form ? 'Gerar de novo a partir do protocolo' : 'Gerar a partir do protocolo');
+  genBtn.addEventListener('click', async () => {
+    if (r.form && !(await confirmDlg('Gerar de novo', 'O formulário atual, com as suas edições, é substituído por um novo, montado a partir do protocolo guardado.', 'Gerar e substituir'))) return;
+    genBtn.disabled = true;
+    const msg = 'Montando o formulário a partir do protocolo… {s} s (costuma levar cerca de 1 minuto).';
+    put(status, el('p', { class: 'meta' }, t(msg, { s: 0 })));
+    try { await runAiJob(R('/form'), {}, (s) => put(status, el('p', { class: 'meta' }, t(msg, { s })))); toast('Formulário montado.'); drawForm(box); }
+    catch (e) { put(status, el('p', { class: 'err' }, e.message)); genBtn.disabled = false; }
+  });
+  const intro = el('p', null, 'Os campos que os revisores vão preencher para cada estudo incluído. A IA monta o formulário a partir do protocolo guardado em Protocolo e IA (itens de dados, desfechos, checklist de qualidade), e você confere, ajusta e salva. O QUADAS-2 vem pronto, com o texto original das perguntas.');
+  if (!r.form) {
+    put(box, el('h2', { class: 'sec' }, 'Formulário de extração'), intro,
+      el('p', { class: 'meta' }, canAi ? 'Ainda não há formulário.' : r.hasProtocol ? 'Escolha e salve o modelo de IA em Protocolo e IA para gerar o formulário, ou comece em branco.' : 'Leia antes o protocolo PROSPERO em Protocolo e IA (o formulário é montado junto), ou comece em branco.'),
+      el('div', { class: 'row' }, genBtn, el('button', { class: canAi ? 'btn' : 'btn pri', type: 'button', onclick: async () => {
+        try { await api(R('/form'), { method: 'PUT', body: { data: { fields: [], quadas2: true, notes: [] } } }); toast('Formulário criado.'); drawForm(box); } catch (e) { toast(e.message, true); }
+      } }, 'Começar em branco')), status);
+    return;
+  }
+  const data = JSON.parse(JSON.stringify(r.form.data));
+  const saveBtn = el('button', { class: 'btn pri', type: 'button', disabled: true }, 'Salvar formulário');
+  const mark = () => { saveBtn.disabled = false; };
+  saveBtn.addEventListener('click', async () => {
+    const empty = data.fields.filter(f => !f.label.trim()).length;
+    if (empty && !(await confirmDlg('Campos sem nome', t('{n} campo(s) sem nome serão descartados ao salvar.', { n: empty }), 'Salvar assim'))) return;
+    try { await api(R('/form'), { method: 'PUT', body: { data } }); toast('Formulário salvo.'); drawForm(box); } catch (e) { toast(e.message, true); }
+  });
+  const u = r.form.usage || {};
+  const origin = r.form.origin === 'ia'
+    ? t('Montado por {m} a partir do protocolo, custo {c}. Última alteração: {n}, {d}.', { m: r.form.model_name, c: usdFmt(u.usd || 0), n: r.form.updated_by || '—', d: fmt(r.form.updated_at) })
+    : t('Montado à mão. Última alteração: {n}, {d}.', { n: r.form.updated_by || '—', d: fmt(r.form.updated_at) });
+
+  // Pontos que a IA deixou para os autores decidirem.
+  const notesBox = el('div', { class: 'protnotes' });
+  const drawNotes = () => put(notesBox, data.notes.length ? data.notes.map((n, i) => el('div', { class: 'protnote fnote' }, el('span', null, n),
+    el('button', { class: 'btn quiet sm', type: 'button', onclick: () => { data.notes.splice(i, 1); mark(); drawNotes(); } }, 'Resolvido'))) : el('p', { class: 'meta' }, 'Nenhum ponto pendente.'));
+  drawNotes();
+
+  const fieldsBox = el('div', { class: 'formsecs' });
+  // Seções começam fechadas (um protocolo rende dezenas de campos) e ficam como a pessoa deixou entre um redesenho e outro.
+  const openSecs = new Set();
+  const counts = el('div', { class: 'protfacts' });
+  const drawCounts = () => put(counts,
+    el('div', null, el('b', null, data.fields.length), el('span', null, 'campos')),
+    el('div', null, el('b', null, data.fields.filter(f => f.required).length), el('span', null, 'obrigatórios')),
+    el('div', null, el('b', null, data.fields.filter(f => f.scope === 'config').length), el('span', null, 'por modelo/configuração')),
+    el('div', null, el('b', null, data.quadas2 ? r.quadasItems.length : 0), el('span', null, 'itens do QUADAS-2')));
+  const drawFields = (focus) => {
+    put(fieldsBox, FORM_SECTIONS.map(([sec, title]) => {
+      const list = data.fields.filter(f => f.section === sec);
+      if (focus === sec) openSecs.add(sec);
+      const det = el('details', { class: 'protsec formsec' + (list.length ? '' : ' empty'), open: openSecs.has(sec) },
+        el('summary', null, title, el('span', { class: 'n' }, list.length)),
+        el('div', { class: 'pbody' }, list.map(f => fieldEditor(f, sec)),
+          el('button', { class: 'btn sm addf', type: 'button', onclick: () => {
+            const nf = { id: '', section: sec, label: '', type: 'text', options: [], unit: '', help: '', required: false, scope: 'study', source: '' };
+            const last = data.fields.map(x => x.section).lastIndexOf(sec);
+            data.fields.splice(last >= 0 ? last + 1 : data.fields.length, 0, nf); mark(); drawFields(sec); drawCounts();
+            const ins = fieldsBox.querySelectorAll('.formsec')[FORM_SECTIONS.findIndex(s => s[0] === sec)].querySelectorAll('.ffield input.flabel');
+            if (ins.length) ins[ins.length - 1].focus();
+          } }, 'Adicionar campo')));
+      det.addEventListener('toggle', () => { if (det.open) openSecs.add(sec); else openSecs.delete(sec); });
+      return det;
+    }));
+  };
+  const move = (f, dir) => {
+    const same = data.fields.filter(x => x.section === f.section), i = same.indexOf(f), other = same[i + dir];
+    if (!other) return;
+    const a = data.fields.indexOf(f), b = data.fields.indexOf(other);
+    [data.fields[a], data.fields[b]] = [data.fields[b], data.fields[a]]; mark(); drawFields();
+  };
+  function fieldEditor(f, sec) {
+    const lab = el('input', { type: 'text', class: 'flabel', maxlength: '300', value: f.label, placeholder: 'Nome do campo', 'aria-label': 'Nome do campo' });
+    lab.addEventListener('input', () => { f.label = lab.value; mark(); });
+    const type = selectOf(FORM_TYPES, f.type, 'Tipo');
+    type.addEventListener('change', () => { f.type = type.value; if (!['choice', 'multi'].includes(f.type)) f.options = []; if (f.type !== 'number') f.unit = ''; mark(); drawFields(); });
+    const scope = selectOf(FORM_SCOPES, f.scope, 'Nível');
+    scope.addEventListener('change', () => { f.scope = scope.value; mark(); drawCounts(); });
+    const section = selectOf(FORM_SECTIONS, f.section, 'Seção');
+    section.addEventListener('change', () => {
+      // Vai para o fim da nova seção.
+      data.fields.splice(data.fields.indexOf(f), 1); f.section = section.value;
+      const last = data.fields.map(x => x.section).lastIndexOf(f.section);
+      const order = FORM_SECTIONS.map(s => s[0]);
+      const at = last >= 0 ? last + 1 : data.fields.findIndex(x => order.indexOf(x.section) > order.indexOf(f.section));
+      data.fields.splice(at < 0 ? data.fields.length : at, 0, f); mark(); drawFields();
+    });
+    const req = el('input', { type: 'checkbox' }); req.checked = f.required;
+    req.addEventListener('change', () => { f.required = req.checked; mark(); drawCounts(); });
+    const help = el('input', { type: 'text', maxlength: '1000', value: f.help, placeholder: 'Orientação para quem extrai (opcional)', 'aria-label': 'Orientação' });
+    help.addEventListener('input', () => { f.help = help.value; mark(); });
+    let extra = null;
+    if (f.type === 'choice' || f.type === 'multi') {
+      const opts = el('textarea', { rows: String(Math.min(8, Math.max(2, f.options.length + 1))), 'aria-label': 'Opções, uma por linha', placeholder: 'Uma opção por linha' });
+      opts.value = f.options.join('\n');
+      opts.addEventListener('input', () => { f.options = opts.value.split('\n').map(x => x.trim()).filter(Boolean); mark(); });
+      extra = field('Opções, uma por linha', opts);
+    } else if (f.type === 'number') {
+      const unit = el('input', { type: 'text', maxlength: '60', value: f.unit, placeholder: 'Ex.: anos', 'aria-label': 'Unidade' });
+      unit.addEventListener('input', () => { f.unit = unit.value; mark(); });
+      extra = field('Unidade (opcional)', unit);
+    } else if (f.type === 'proportion') extra = el('small', { class: 'meta' }, 'Dois números: n (casos) e N (total). A planilha tem uma coluna para cada.');
+    const same = data.fields.filter(x => x.section === sec), i = same.indexOf(f);
+    return el('div', { class: 'ffield' + (f.required ? ' req' : '') },
+      el('div', { class: 'ffhead' }, lab,
+        el('div', { class: 'ffacts' },
+          el('button', { class: 'btn quiet sm', type: 'button', title: 'Subir', 'aria-label': 'Subir', disabled: i === 0, onclick: () => move(f, -1) }, '↑'),
+          el('button', { class: 'btn quiet sm', type: 'button', title: 'Descer', 'aria-label': 'Descer', disabled: i === same.length - 1, onclick: () => move(f, 1) }, '↓'),
+          el('button', { class: 'btn quiet sm', type: 'button', onclick: () => { data.fields.splice(data.fields.indexOf(f), 1); mark(); drawFields(); drawCounts(); } }, 'Remover'))),
+      el('div', { class: 'ffopts' }, field('Tipo', type), field('Nível', scope), field('Seção', section), el('label', { class: 'chk' }, req, 'Obrigatório')),
+      extra, help,
+      f.source || f.id ? el('div', { class: 'fffoot' }, f.id ? el('small', { class: 'ffid' }, t('Id: {id}', { id: f.id })) : null,
+        f.source ? el('details', { class: 'ffsrc' }, el('summary', null, 'Trecho do protocolo'), el('blockquote', null, f.source)) : null) : null);
+  }
+  drawFields(); drawCounts();
+
+  // QUADAS-2: fixo, liga e desliga; a prévia mostra as perguntas como vão para o formulário e a planilha.
+  const q2 = el('input', { type: 'checkbox' }); q2.checked = data.quadas2;
+  q2.addEventListener('change', () => { data.quadas2 = q2.checked; mark(); drawCounts(); });
+  const quadas = el('div', { class: 'q2' },
+    el('label', { class: 'chk' }, q2, 'Incluir o QUADAS-2 (risco de viés e aplicabilidade, 4 domínios)'),
+    el('details', { class: 'protsec' }, el('summary', null, 'Ver as perguntas do QUADAS-2'),
+      el('div', { class: 'pbody' }, r.quadas2.map(d => el('div', { class: 'q2dom' }, el('b', null, d.name),
+        el('ol', null, d.questions.map(q => el('li', null, q))),
+        el('p', { class: 'meta' }, t('Risco de viés: {q} (baixo, alto, incerto)', { q: d.bias })),
+        d.applicability ? el('p', { class: 'meta' }, t('Aplicabilidade: {q} (baixa, alta, incerta)', { q: d.applicability })) : null)),
+        el('p', { class: 'meta' }, 'Perguntas de sinalização: sim, não ou incerto. Whiting et al., Ann Intern Med 2011;155:529-536.'))));
+
+  const delBtn = el('button', { class: 'btn quiet', type: 'button', onclick: async () => {
+    if (!(await confirmDlg('Remover formulário', 'Os campos e as suas edições são apagados. O protocolo não muda.', 'Remover'))) return;
+    try { await api(R('/form'), { method: 'DELETE' }); toast('Formulário removido.'); drawForm(box); } catch (e) { toast(e.message, true); }
+  } }, 'Remover formulário');
+  const dl = el('div', { class: 'row' },
+    el('a', { class: 'btn', href: R('/export/formulario.csv'), download: '' }, 'Dicionário de dados (CSV)'),
+    el('a', { class: 'btn', href: R('/export/extracao.csv'), download: '' }, 'Planilha de extração (CSV)'));
+  put(box, el('h2', { class: 'sec' }, 'Formulário de extração'), intro, el('p', { class: 'meta' }, origin), counts,
+    el('h4', { class: 'sub2' }, 'Pontos para os autores'), notesBox,
+    el('h4', { class: 'sub2' }, 'Campos, por seção'),
+    el('p', { class: 'meta' }, '"Por modelo/configuração" marca os dados que se repetem quando um estudo testa vários modelos ou configurações; na planilha, cada configuração ocupa uma linha.'),
+    fieldsBox,
+    el('h4', { class: 'sub2' }, 'QUADAS-2'), quadas,
+    el('h4', { class: 'sub2' }, 'Arquivos'),
+    el('p', { class: 'meta' }, 'O dicionário lista cada campo com tipo, opções e o trecho do protocolo. A planilha tem uma linha por artigo (os do texto completo na etapa 2; os incluídos, na síntese), com o mesmo ART e a mesma chave BibTeX do sistema, para extrair fora daqui se preferirem. Salve antes de baixar.'),
+    dl,
+    el('div', { class: 'row end protsave' }, delBtn, genBtn, saveBtn), status);
 }
 
 /* ---------- triagem ---------- */
@@ -1500,6 +1665,8 @@ function describe(r) {
     case 'chaves_api': return [['gravadas', 'Gravadas'], ['removidas', 'Removidas']].filter(([k]) => d[k] && d[k].length).map(([k, l]) => t(l) + ': ' + d[k].map(p => KEY_INFO[p] ? KEY_INFO[p].name : AI_NAMES[p] || p).join(', ')).join('; ');
     case 'ia_config': return (AI_NAMES[d.fornecedor] || d.fornecedor) + ': ' + d.modelo;
     case 'ia_protocolo': return t('{tipo}, {m}: {c}, {s} s', { tipo: d.tipo === 'prospero' ? 'PROSPERO' : t('planejamento'), m: d.modelo, c: usdFmt(d.custo_usd || 0), s: d.segundos }) + (d.notas ? t(', {n} pontos para os autores', { n: d.notas }) : '');
+    case 'ia_formulario': return t('{m}: {n} campos, {c}, {s} s', { m: d.modelo, n: d.campos, c: usdFmt(d.custo_usd || 0), s: d.segundos }) + (d.notas ? t(', {n} pontos para os autores', { n: d.notas }) : '');
+    case 'formulario_extracao': return t('{n} campos', { n: d.campos }) + (d.novos && d.novos.length ? t(', {n} novos', { n: d.novos.length }) : '') + (d.removidos && d.removidos.length ? t(', {n} removidos', { n: d.removidos.length }) : '') + (d.quadas2 ? ', QUADAS-2' : '');
     case 'protocolo_editado': return d.notas_pendentes ? t('{n} pontos pendentes', { n: d.notas_pendentes }) : '';
     case 'revisao_excluida': return d.nome + ': ' + t('{a} artigos, {b} decisões', { a: d.artigos, b: d.decisoes });
     case 'publicacao': return 'Decisões e comentários liberados para todos os revisores';
@@ -1936,9 +2103,12 @@ async function viewConfig(main) {
     el('p', { class: 'meta' }, 'Uma linha por artigo, com a decisão e os códigos de cada revisor e a situação final.'));
   const keys = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Chaves de API para buscar resumos'), el('p', { class: 'meta' }, 'Carregando…'));
   const aiBox = el('div', { class: 'panel' }, el('h2', { class: 'sec' }, 'Protocolo e IA'), el('p', { class: 'meta' }, 'Carregando…'));
-  main.append(about, people, crit, aiBox, keys, exp);
+  const formBox = el('div', { class: 'panel', id: 'formulario' }, el('h2', { class: 'sec' }, 'Formulário de extração'), el('p', { class: 'meta' }, 'Carregando…'));
+  FORM_BOX = formBox;
+  main.append(about, people, crit, aiBox, formBox, keys, exp);
   drawPeople(people);
   drawAi(aiBox);
+  drawForm(formBox);
   drawKeys(keys);
 }
 

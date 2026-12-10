@@ -1,5 +1,5 @@
 'use strict';
-// Importação de protocolos com IA: Anthropic (Claude), OpenAI (GPT) e Google (Gemini), por HTTP direto, sem dependências.
+// Leitura de protocolos com IA: Anthropic (Claude), OpenAI (GPT) e Google (Gemini), por HTTP direto, sem dependências.
 // - O admin escolhe o fornecedor e o modelo junto com a chave; o catálogo abaixo mostra custo e desempenho de cada um.
 // - Prompts de sistema e esquemas JSON ficam em templates/prompts/ (o texto depois da linha "---" é o prompt).
 // - A resposta é sempre JSON validado pelo esquema (structured outputs de cada API).
@@ -8,17 +8,19 @@ const path = require('node:path');
 const https = require('node:https');
 
 const PROMPT_DIR = path.join(__dirname, 'templates', 'prompts');
-const TASKS = ['planejamento', 'prospero'];
+const TASKS = ['planejamento', 'prospero', 'formulario'];
+const { cleanForm } = require('./extraction');
 
 // Preços em US$ por milhão de tokens (entrada, saída), conferidos nas páginas oficiais em 2026-12-09.
-// "tested": medido com os PDFs de exemplo do projeto (planejamento ~22 mil tokens de entrada; PROSPERO ~26 mil).
+// "tested": medido com os PDFs de exemplo do projeto (planejamento ~22 mil tokens de entrada; PROSPERO ~26 mil;
+// formulário ~7 mil de entrada, o texto do protocolo já lido, e ~16 mil de saída, 2026-12-10).
 const CATALOG = {
   anthropic: {
     name: 'Anthropic (Claude)', env: 'ANTHROPIC_API_KEY', keyUrl: 'https://platform.claude.com/settings/keys',
     pricing: 'https://platform.claude.com/docs/en/about-claude/pricing',
     models: [
       { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', tier: 'economico', price: [0.10, 0.50], effort: { prospero: 'low' },
-        tested: { planejamento: { usd: 0.003, s: 6 }, prospero: { usd: 0.016, s: 99, notes: 6 } },
+        tested: { planejamento: { usd: 0.003, s: 6 }, prospero: { usd: 0.016, s: 99, notes: 6 }, formulario: { usd: 0.009, s: 59, notes: 8 } },
         verdict: 'Copia nome, descrição e critérios com exatidão. No PROSPERO, passa tudo para o passado e aponta as frases principais que pedem ajuste dos autores.' },
       { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', tier: 'intermediario', price: [2, 10],
         tested: { prospero: { usd: 0.26, s: 123, notes: 7 } },
@@ -49,7 +51,7 @@ const CATALOG = {
 };
 const PROVIDERS = Object.keys(CATALOG);
 // Tokens típicos de cada tarefa (dos testes), para estimar o custo dos modelos ainda não testados.
-const TYPICAL = { planejamento: [22000, 1500], prospero: [26000, 20000] };
+const TYPICAL = { planejamento: [22000, 1500], prospero: [26000, 20000], formulario: [8000, 16000] };
 const estimate = (price, task) => +((TYPICAL[task][0] * price[0] + TYPICAL[task][1] * price[1]) / 1e6).toFixed(3);
 
 const modelOf = (provider, id) => CATALOG[provider] && CATALOG[provider].models.find(m => m.id === id);
@@ -123,17 +125,20 @@ function apiError(provider, r) {
 }
 
 /* ---------- adaptadores ---------- */
-const USER_TEXT = 'Extraia os dados deste protocolo seguindo as regras.';
+// O documento vai como PDF (pdf, em base64) ou como texto (text: o protocolo já lido e guardado na revisão).
+const USER_TEXT = { planejamento: 'Extraia os dados deste protocolo seguindo as regras.', prospero: 'Extraia os dados deste protocolo seguindo as regras.',
+  formulario: 'Monte o formulário de extração a partir deste protocolo, seguindo as regras.' };
+const docText = (text) => '<protocolo>\n' + text + '\n</protocolo>';
 
-async function callAnthropic({ key, model, t, pdf, name, post }) {
+async function callAnthropic({ key, model, t, pdf, text, name, post }) {
   const m = modelOf('anthropic', model);
   const effort = m && m.effort && m.effort[name];
   const r = await post('https://api.anthropic.com/v1/messages', { 'x-api-key': key, 'anthropic-version': '2026-10-21' }, {
     model, max_tokens: model === 'claude-haiku-5-5' ? 32000 : 64000, system: t.system,
     output_config: { format: { type: 'json_schema', schema: t.schema }, ...(effort ? { effort } : {}) },
     messages: [{ role: 'user', content: [
-      { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdf } },
-      { type: 'text', text: USER_TEXT }] }],
+      pdf ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: pdf } } : { type: 'text', text: docText(text) },
+      { type: 'text', text: USER_TEXT[name] }] }],
   });
   if (r.status !== 200) throw apiError('anthropic', r);
   const j = r.json;
@@ -142,12 +147,12 @@ async function callAnthropic({ key, model, t, pdf, name, post }) {
   return { text: j.content.filter(b => b.type === 'text').map(b => b.text).join(''), input: j.usage.input_tokens, output: j.usage.output_tokens };
 }
 
-async function callOpenAI({ key, model, t, pdf, post }) {
+async function callOpenAI({ key, model, t, pdf, text, name, post }) {
   const r = await post('https://api.openai.com/v1/responses', { authorization: 'Bearer ' + key }, {
     model, instructions: t.system, max_output_tokens: 64000,
     input: [{ role: 'user', content: [
-      { type: 'input_file', filename: 'protocolo.pdf', file_data: 'data:application/pdf;base64,' + pdf },
-      { type: 'input_text', text: USER_TEXT }] }],
+      pdf ? { type: 'input_file', filename: 'protocolo.pdf', file_data: 'data:application/pdf;base64,' + pdf } : { type: 'input_text', text: docText(text) },
+      { type: 'input_text', text: USER_TEXT[name] }] }],
     text: { format: { type: 'json_schema', name: 'protocolo', schema: t.schema, strict: true } },
   });
   if (r.status !== 200) throw apiError('openai', r);
@@ -158,10 +163,10 @@ async function callOpenAI({ key, model, t, pdf, post }) {
   return { text: parts.filter(p => p.type === 'output_text').map(p => p.text).join(''), input: j.usage.input_tokens, output: j.usage.output_tokens };
 }
 
-async function callGoogle({ key, model, t, pdf, post }) {
+async function callGoogle({ key, model, t, pdf, text, name, post }) {
   const r = await post(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { 'x-goog-api-key': key }, {
     systemInstruction: { parts: [{ text: t.system }] },
-    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'application/pdf', data: pdf } }, { text: USER_TEXT }] }],
+    contents: [{ role: 'user', parts: [pdf ? { inlineData: { mimeType: 'application/pdf', data: pdf } } : { text: docText(text) }, { text: USER_TEXT[name] }] }],
     generationConfig: { responseMimeType: 'application/json', responseJsonSchema: inlineRefs(t.schema), maxOutputTokens: 64000 },
   });
   if (r.status !== 200) throw apiError('google', r);
@@ -202,18 +207,20 @@ function cleanProspero(j) {
   return { sections, authors, references, notes };
 }
 
-// Roda uma tarefa. pdf: Buffer. Devolve { data, usage: {provider, model, input, output, usd, seconds} }.
-async function run(name, { provider, model, key, pdf, post = postJson }) {
+const CLEAN = { planejamento: cleanPlan, prospero: cleanProspero, formulario: cleanForm };
+// Roda uma tarefa sobre um PDF (Buffer) ou um texto. Devolve { data, usage: {provider, model, input, output, usd, seconds} }.
+async function run(name, { provider, model, key, pdf, text, post = postJson }) {
   if (!CATALOG[provider]) throw new AiError('Fornecedor de IA desconhecido.', 400);
   const m = modelOf(provider, model);
   if (!m) throw new AiError('Modelo desconhecido para ' + CATALOG[provider].name + '.', 400);
   if (!key) throw new AiError('Falta a chave de API de ' + CATALOG[provider].name + '.', 400);
+  if (!pdf && !String(text || '').trim()) throw new AiError('Falta o protocolo.', 400);
   const t0 = Date.now();
-  const out = await CALL[provider]({ key, model, t: task(name), pdf: pdf.toString('base64'), name, post });
+  const out = await CALL[provider]({ key, model, t: task(name), pdf: pdf ? pdf.toString('base64') : null, text, name, post });
   let json;
   try { json = JSON.parse(out.text); } catch { throw new AiError('A IA devolveu uma resposta que não é JSON válido. Tente de novo ou use outro modelo.'); }
   const usd = +((out.input * m.price[0] + out.output * m.price[1]) / 1e6).toFixed(4);
-  return { data: name === 'planejamento' ? cleanPlan(json) : cleanProspero(json),
+  return { data: CLEAN[name](json),
     usage: { provider, model, input: out.input, output: out.output, usd, seconds: Math.round((Date.now() - t0) / 100) / 10 } };
 }
 

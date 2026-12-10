@@ -639,6 +639,28 @@ h4.sub2{font-size:14px;font-weight:700;margin:22px 0 8px;color:var(--ink)}
 .pblock textarea.mono{font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace}
 .pblock table{font-size:12.5px}
 .protsave{margin-top:16px}
+.formsecs{display:flex;flex-direction:column;gap:6px}
+.ffield{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.ffield.req{box-shadow:inset 3px 0 0 var(--inc)}
+.ffhead{display:flex;gap:8px;align-items:center}
+.ffhead input.flabel{flex:1;font-weight:700;min-width:0}
+.ffacts{display:flex;gap:4px;flex:none}
+.ffopts{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:flex-end}
+.ffopts .fld{margin:0}
+.ffopts .chk{padding:0 0 8px}
+.ffield textarea{font-size:14px}
+.ffsrc summary{cursor:pointer;font-size:12.5px;color:var(--ink2)}
+.ffsrc blockquote{margin:6px 0 0;padding:6px 12px;border-left:3px solid var(--line-2);font:400 13.5px/1.5 var(--read);color:var(--ink)}
+.ffid{color:var(--ink2);font-size:11.5px;white-space:nowrap}
+.fffoot{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline}
+.fffoot .ffsrc{flex:1;min-width:200px}
+.protnote.fnote{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;padding:8px 8px 8px 14px;font-size:14px}
+.protnote.fnote .btn{flex:none}
+.formsec .addf{align-self:flex-start}
+.q2{display:flex;flex-direction:column;gap:8px}
+.q2dom{display:flex;flex-direction:column;gap:2px}
+.q2dom ol{margin:4px 0;padding-left:22px;font-size:14px}
+.q2dom .meta{margin:0;font-size:13px}
 @media (max-width:760px){.aimodels{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 
