@@ -579,7 +579,7 @@ test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async
   const zr = await fetch(BASE + R + '/export/latex.zip?modelo=elsevier&para=overleaf', { headers: { Cookie: d.cookie, 'Accept-Encoding': 'gzip' } });
   assert.equal(zr.status, 200); assert.equal(zr.headers.get('content-type'), 'application/zip'); assert.equal(zr.headers.get('content-encoding'), null);
   const kit = unzip(Buffer.from(await zr.arrayBuffer()));
-  assert.deepEqual(Object.keys(kit).sort(), ['gerado/preambulo.tex', 'gerado/rascunho.tex', 'main.tex', 'referencias.bib']);
+  assert.deepEqual(Object.keys(kit).sort(), ['gerado/preambulo.tex', 'gerado/prisma.tex', 'gerado/rascunho.tex', 'main.tex', 'referencias.bib']);
   assert.match(kit['main.tex'], /\\documentclass\[preprint,12pt\]\{elsarticle\}/);
   assert.match(kit['main.tex'], /\\title\{Etapas\}/); assert.match(kit['main.tex'], /\\author\{Daniel\}/);
   assert.match(kit['main.tex'], /\\input\{gerado\/rascunho\}/);
@@ -590,6 +590,24 @@ test('etapas: incluídos passam sozinhos; talvez e outros entram um a um', async
   assert.ok(rd.includes('\\cite[p.~2]{' + key + '}')); assert.ok(rd.includes('Útil \\{na\\} discussão'));
   assert.ok(rd.includes("``efeito'' de 50\\%")); assert.ok(rd.includes('texto completo lido'));
   assert.match(kit['gerado/preambulo.tex'], /\\newcommand\{\\prismaIncluidos\}\{1\}/);
+  // Fluxograma PRISMA 2020: figura TikZ no kit e no main.tex; números de antes da importação informados pelo admin.
+  assert.match(kit['gerado/preambulo.tex'], /\\usepackage\{tikz\}/);
+  assert.match(kit['main.tex'], /\\input\{gerado\/prisma\}/);
+  assert.ok(kit['gerado/prisma.tex'].includes('Studies included in review (n = 1)') && kit['gerado/prisma.tex'].includes('E1 Animais (n = 1)'), 'figura com os números');
+  assert.equal((await d.req('GET', R + '/prisma')).status, 403, 'só o admin');
+  let pr = (await j.req('GET', R + '/prisma')).json;
+  assert.deepEqual([pr.prisma.identified, pr.prisma.duplicates, pr.prisma.screened, pr.prisma.check.ok, pr.prisma.studies, pr.prisma.reports], [3, 0, 3, true, 1, 1]);
+  assert.match(pr.svg, /^<svg [^>]*viewBox/); assert.ok(pr.svg.includes('Records screened'));
+  assert.equal((await j.req('PUT', R + '/prisma', { duplicates: -1 })).status, 400);
+  pr = (await j.req('PUT', R + '/prisma', { total: 5, databases: [{ name: 'PubMed', n: 4 }, { name: 'Embase', n: 1 }], duplicates: 2 })).json;
+  assert.deepEqual([pr.prisma.identified, pr.prisma.duplicates, pr.prisma.check.expected, pr.prisma.check.ok], [5, 2, 3, true], '5 identificados − 2 duplicados = 3 triados');
+  assert.ok(pr.svg.includes('PubMed (n = 4)'));
+  pr = (await j.req('PUT', R + '/prisma', { total: 9, duplicates: 2 })).json;
+  assert.deepEqual([pr.prisma.check.expected, pr.prisma.check.ok], [7, false], 'a conta não fecha');
+  assert.match((await j.req('GET', R + '/export/prisma.tex')).text, /Duplicate records removed \(n = 2\)/);
+  const ps = await j.req('GET', R + '/export/prisma.svg');
+  assert.equal(ps.status, 200); assert.match(ps.text, /<svg /);
+  assert.match((await j.req('GET', R + '/log')).text, /prisma_numeros/);
   assert.match((await j.req('GET', R + '/log')).text, /latex_exportado/);
   // Exportações na síntese: sem CSV de decisões; anotações de todas as etapas dos artigos escolhidos.
   assert.equal((await j.req('GET', R + '/export/decisoes.csv?stage=3')).status, 409);

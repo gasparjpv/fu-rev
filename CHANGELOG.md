@@ -3,6 +3,23 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.5.3] — 2026-12-10
+
+- **Fluxograma PRISMA 2020** (Etapas, para o administrador): o diagrama oficial com os números da triagem. As caixas das
+  etapas ainda não publicadas ficam tracejadas.
+  - Baixar em SVG ou PNG, ou copiar o código TikZ.
+  - **Números de antes da importação:** total da busca, números por base (pré-preenchidos com a base de cada registro
+    importado), registros de estudos, duplicados removidos antes da importação (por exemplo, no Rayyan), marcados por
+    automação e removidos por outros motivos. O painel confere se identificados − removidos = registros triados. As
+    alterações ficam no log (`prisma_numeros`).
+  - Incluídos: estudos (códigos ART distintos: preprint e versão publicada contam uma vez) e relatórios.
+- **Kit LaTeX:** `gerado/prisma.tex` com a figura em TikZ, já colocada nos Resultados dos seis modelos (em duas colunas
+  no IEEE). O preâmbulo carrega o `tikz` e ganha as macros `\prismaRelatoriosIncluidos`, `\prismaRegistros`,
+  `\prismaAutomacao` e `\prismaOutrosRemovidos`. `\prismaIncluidos` passa a contar estudos.
+- Manual: o fluxograma na Síntese e em Arquivos.
+- `scripts/prod-compare.mjs` compara as situações pelo id do artigo, e não pelo ART (dois relatórios do mesmo estudo
+  dividem o ART e se confundiam na comparação).
+
 ## [1.5.2] — 2026-12-10
 
 - **Manual:** "Preparar a revisão" detalha a tela Nova revisão campo a campo e o que fazer depois de criar. Duas seções
@@ -135,3 +152,4 @@ Primeira versão estável.
 | 2026-12-10 | 1.4.1 | f582585d21 | etapa 2 conforme o protocolo (desempate às cegas, motivos de exclusão) |
 | 2026-12-10 | 1.5.0 | — | não iniciou: faltava `extraction.js` na imagem (corrigido na 1.5.1) |
 | 2026-12-10 | 1.5.1 | fa2b5f1107 | formulário de extração, QUADAS-2 e manual (correção da imagem da 1.5.0) |
+| 2026-12-10 | 1.5.2 | 04fe3556ff | manual da criação da revisão e dos protocolos |

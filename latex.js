@@ -2,6 +2,7 @@
 // Kit LaTeX da síntese: modelo de revista + referencias.bib + pasta gerado/ (preâmbulo e rascunho em azul-claro).
 // O .zip vai para o Overleaf pela API "Open in Overleaf" (cria um projeto novo) ou é baixado.
 const fs = require('node:fs');
+const prisma = require('./prisma');
 const path = require('node:path');
 const zlib = require('node:zlib');
 
@@ -106,6 +107,8 @@ function preamble(d) {
     macro('Avaliados', p.assessed), macro('ExcluidosTexto', p.excludedFullText), macro('Incluidos', p.included),
     '% Motivos das exclusões no texto completo (um por artigo), para a caixa "Reports excluded" do fluxograma.',
     macro('MotivosTexto', (p.fullTextReasons || []).map(r => (r.code ? tex(r.code) + ' ' : '') + tex(r.short) + ' (' + r.n + ')').join('; ') || '--'),
+    macro('RelatoriosIncluidos', p.reports ?? p.included), macro('Registros', p.registers || 0), macro('Automacao', p.automation || 0), macro('OutrosRemovidos', p.otherRemoved || 0),
+    '% Fluxograma PRISMA (gerado/prisma.tex, em TikZ).', '\\usepackage{tikz}', '\\usetikzlibrary{calc,fit,arrows.meta}',
     ...(d.protocol ? ['% Tabelas dos métodos (gerado/metodos.tex).', '\\usepackage{tabularx}', '\\usepackage{booktabs}'] : []), ''].join('\n');
 }
 
@@ -165,7 +168,7 @@ function draft(d) {
       + 'As citações já apontam para o referencias.bib. Mova cada parte para a seção do artigo a que pertence e, no fim, apague a linha \\texttt{\\textbackslash input\\{gerado/rascunho\\}} do main.tex.\\par',
     '\\medskip\\textbf{Fluxo PRISMA.} \\prismaIdentificados{} registros identificados; \\prismaDuplicados{} duplicados removidos; '
       + '\\prismaTriados{} triados por título e resumo, com \\prismaExcluidosTriagem{} excluídos; \\prismaBuscados{} buscados em texto completo, '
-      + '\\prismaNaoObtidos{} não obtidos; \\prismaAvaliados{} avaliados, com \\prismaExcluidosTexto{} excluídos (motivos: \\prismaMotivosTexto{}); \\prismaIncluidos{} estudos incluídos.\\par',
+      + '\\prismaNaoObtidos{} não obtidos; \\prismaAvaliados{} avaliados, com \\prismaExcluidosTexto{} excluídos (motivos: \\prismaMotivosTexto{}); \\prismaIncluidos{} estudos incluídos, em \\prismaRelatoriosIncluidos{} relatórios. O fluxograma está na Figura~\\ref{fig:prisma} (gerado/prisma.tex).\\par',
     d.articles.length ? '\\medskip\\textbf{Estudos incluídos.} \\cite{' + d.articles.map(a => a.key).join(',') + '}.' : '',
     '\\end{rascunho}', ''];
   for (const a of d.articles) {
@@ -200,7 +203,10 @@ function buildKit(templateId, d) {
   const files = [{ name: 'main.tex', data: main }, { name: 'referencias.bib', data: bib },
     { name: 'gerado/preambulo.tex', data: preamble(d) }, { name: 'gerado/rascunho.tex', data: draft(d) }];
   if (d.protocol) files.push({ name: 'gerado/metodos.tex', data: methods(d) });
+  files.push({ name: 'gerado/prisma.tex', data: prisma.tikz(d.prisma, tex, d.date) });
   return { template: t, files, zip: zip(files) };
 }
 
-module.exports = { zip, crc32, tex, bibAscii, keepCase, templateList, buildKit };
+const prismaTex = (p, date) => prisma.tikz(p, tex, date);
+
+module.exports = { zip, crc32, tex, bibAscii, keepCase, templateList, buildKit, prismaTex };

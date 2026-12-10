@@ -39,6 +39,8 @@ test('modelos: todos montam o kit com título, autores e o rascunho', () => {
     assert.ok(main.includes('Revisão \\& teste'), t.id); assert.ok(main.includes('Ana Silva'), t.id);
     assert.ok(main.includes('\\input{gerado/preambulo}') && main.includes('\\input{gerado/rascunho}') && main.includes('\\bibliography{referencias}'), t.id);
     assert.ok(!main.includes('%%'), t.id + ': marcador sobrando');
+    assert.ok(main.includes('\\input{gerado/prisma}'), t.id + ': figura do PRISMA');
+    assert.ok(k.files.some(f => f.name === 'gerado/prisma.tex'), t.id);
   }
   assert.equal(buildKit('nada', d), null);
 });

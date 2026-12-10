@@ -15,6 +15,7 @@ const { findPdf, fetchBibtex, isPdf, MAX_PDF } = require('./pdfs');
 const latex = require('./latex');
 const ai = require('./ai');
 const extraction = require('./extraction');
+const prisma = require('./prisma');
 
 const PORT = Number(process.env.PORT) || 3000;
 const COOKIE_SECURE = process.env.COOKIE_SECURE === 'true';
@@ -697,7 +698,7 @@ route('DELETE', `/api/reviews/${ID}`, { auth: true }, (c) => {
       'DELETE FROM comments WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
       'DELETE FROM annotations WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)', 'DELETE FROM article_fields WHERE article_id IN (SELECT id FROM articles WHERE review_id=?)',
       'DELETE FROM article_pdfs WHERE review_id=?', 'DELETE FROM stage_roles WHERE review_id=?',
-      'DELETE FROM stage_picks WHERE review_id=?', 'DELETE FROM exclusion_reasons WHERE review_id=?', 'DELETE FROM not_retrieved WHERE review_id=?', 'DELETE FROM dup_ignore WHERE review_id=?', 'DELETE FROM imports WHERE review_id=?', 'DELETE FROM review_keys WHERE review_id=?', 'DELETE FROM review_ai WHERE review_id=?', 'DELETE FROM review_protocol WHERE review_id=?', 'DELETE FROM extraction_forms WHERE review_id=?', 'DELETE FROM criteria WHERE review_id=?',
+      'DELETE FROM stage_picks WHERE review_id=?', 'DELETE FROM exclusion_reasons WHERE review_id=?', 'DELETE FROM not_retrieved WHERE review_id=?', 'DELETE FROM dup_ignore WHERE review_id=?', 'DELETE FROM imports WHERE review_id=?', 'DELETE FROM review_keys WHERE review_id=?', 'DELETE FROM review_ai WHERE review_id=?', 'DELETE FROM review_protocol WHERE review_id=?', 'DELETE FROM extraction_forms WHERE review_id=?', 'DELETE FROM prisma_extra WHERE review_id=?', 'DELETE FROM criteria WHERE review_id=?',
       'DELETE FROM members WHERE review_id=?', 'DELETE FROM articles WHERE review_id=?', 'DELETE FROM reviews WHERE id=?',
     ]) db.prepare(sql).run(r.id);
     addLog({ actor: c.user.id, review: r.id, action: 'revisao_excluida', detail: { nome: r.name, ...counts } });
@@ -1240,22 +1241,70 @@ route('GET', `/api/reviews/${ID}/export/referencias.bib`, { auth: true }, (c) =>
 });
 
 /* ----- síntese: kit LaTeX para o Overleaf ----- */
-// Números do fluxograma PRISMA 2020 a partir das etapas.
+// Números do fluxograma PRISMA 2020 a partir das etapas. O que aconteceu antes da importação (total da busca, números
+// por base, duplicados removidos fora daqui) o admin informa em Etapas → Fluxograma PRISMA (tabela prisma_extra).
+db.exec(`CREATE TABLE IF NOT EXISTS prisma_extra(
+  review_id INTEGER PRIMARY KEY REFERENCES reviews(id),
+  data TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER REFERENCES users(id)
+)`);
+function prismaExtra(rid) {
+  const r = db.prepare('SELECT x.data,x.updated_at,u.name AS updated_by FROM prisma_extra x LEFT JOIN users u ON u.id=x.updated_by WHERE x.review_id=?').get(rid);
+  return r ? { ...JSON.parse(r.data), updated_at: r.updated_at, updated_by: r.updated_by } : null;
+}
+const PRISMA_MAX = 10_000_000;
+function cleanPrismaExtra(b) {
+  const int = (v, opt) => {
+    if (v === null || v === undefined || v === '') { if (opt) return null; v = 0; }
+    const x = Number(v);
+    if (!Number.isInteger(x) || x < 0 || x > PRISMA_MAX) throw bad('Os números do PRISMA precisam ser inteiros de 0 a 10.000.000.');
+    return x;
+  };
+  let databases = null;
+  if (Array.isArray(b.databases)) {
+    if (b.databases.length > 40) throw bad('No máximo 40 bases.');
+    databases = b.databases.map(d => ({ name: String((d && d.name) || '').replace(/\s+/g, ' ').trim().slice(0, 100), n: int(d && d.n) }))
+      .filter(d => d.name);
+  }
+  return { total: int(b.total, true), databases, registers: int(b.registers), duplicates: int(b.duplicates), automation: int(b.automation), otherRemoved: int(b.otherRemoved) };
+}
 function prismaCounts(rid) {
   const all = db.prepare('SELECT COUNT(*) n, SUM(dup_of IS NOT NULL) d FROM articles WHERE review_id=?').get(rid);
-  const screened = stageCount(rid, 1), sought = stageCount(rid, 2), notRet = notRetrieved(rid, 2).size, included = stageCount(rid, SYNTH);
-  // Motivos das exclusões no texto completo (um por artigo), quando a etapa 2 já tem resultado.
+  const bySource = db.prepare("SELECT COALESCE(NULLIF(TRIM(source),''),'Sem base') AS name, COUNT(*) n FROM articles WHERE review_id=? GROUP BY 1 ORDER BY n DESC, name").all(rid).map(r => ({ name: r.name, n: r.n }));
+  const x = prismaExtra(rid) || {};
   const r = db.prepare('SELECT stage,published FROM reviews WHERE id=?').get(rid);
-  const crit = new Map(criteriaOf(rid).map(x => [x.id, x.short]));
+  const ready = { screening: r.stage >= 2, fulltext: r.stage > 2 || (r.stage === 2 && !!r.published) };
+  const screened = stageCount(rid, 1);
+  const sought = ready.screening ? stageCount(rid, 2) : null, notRet = ready.screening ? notRetrieved(rid, 2).size : null;
+  // Motivos das exclusões no texto completo (um por artigo), quando a etapa 2 já tem resultado.
+  const crit = new Map(criteriaOf(rid).map(c => [c.id, c.short]));
   const reasons = [];
-  if (r.stage > 2 || (r.stage === 2 && r.published)) {
+  if (ready.fulltext) {
     const by = new Map();
     for (const e of exclusionsOf(rid, 2)) by.set(e.code, (by.get(e.code) || 0) + 1);
     for (const [code, n] of by) reasons.push({ code: code || '', short: code ? crit.get(code) || '' : 'Sem motivo', n });
     reasons.sort((a, b) => b.n - a.n || a.code.localeCompare(b.code));
   }
-  return { identified: all.n, duplicates: all.d || 0, screened, excludedScreening: screened - sought, sought, notRetrieved: notRet,
-    assessed: sought - notRet, excludedFullText: Math.max(0, sought - notRet - included), included, fullTextReasons: reasons };
+  // Incluídos: relatórios (artigos) e estudos (códigos ART distintos: preprint e versão publicada do mesmo estudo contam uma vez).
+  let reports = null, studies = null;
+  if (ready.fulltext) {
+    const ids = stageMembers(rid, SYNTH);
+    reports = ids.size;
+    const arts = db.prepare('SELECT id,art_code FROM articles WHERE review_id=? AND dup_of IS NULL').all(rid).filter(a => ids.has(a.id));
+    studies = new Set(arts.map(a => a.art_code || 'id' + a.id)).size;
+  }
+  const databases = x.databases || bySource;
+  const dbTotal = x.total ?? (x.databases ? x.databases.reduce((s, d) => s + d.n, 0) : all.n);
+  const registers = x.registers || 0, automation = x.automation || 0, otherRemoved = x.otherRemoved || 0;
+  const duplicates = (x.duplicates || 0) + (all.d || 0);
+  const identified = dbTotal + registers;
+  const expected = identified - duplicates - automation - otherRemoved;
+  return { identified, dbTotal, databases, bySource, registers, duplicates, duplicatesOutside: x.duplicates || 0, duplicatesHere: all.d || 0, automation, otherRemoved,
+    screened, excludedScreening: ready.screening ? screened - sought : null, sought, notRetrieved: notRet,
+    assessed: ready.screening ? sought - notRet : null, excludedFullText: ready.fulltext ? Math.max(0, sought - notRet - reports) : null,
+    included: ready.fulltext ? studies : null, studies, reports, fullTextReasons: reasons, ready,
+    check: { expected, screened, ok: expected === screened }, extra: prismaExtra(rid) };
 }
 function synthData(ax) {
   const rid = ax.r.id, ids = stageMembers(rid, SYNTH), keys = citeKeys(rid);
@@ -1288,6 +1337,32 @@ route('GET', `/api/reviews/${ID}/synthesis`, { auth: true }, (c) => {
   for (const a of d.articles) if (!a.hasBib) ensureBib(ax.r.id, a.id);
   return { prisma: d.prisma, authors: d.authors, articles: d.articles.length, withBib: d.articles.filter(a => a.hasBib).length,
     comments: d.articles.reduce((n, a) => n + a.comments.length, 0), notes: d.articles.reduce((n, a) => n + a.notes.length, 0), templates: latex.templateList() };
+});
+// Fluxograma PRISMA 2020 (Etapas, só admin): números, desenho em SVG e TikZ, e o que aconteceu antes da importação.
+route('GET', `/api/reviews/${ID}/prisma`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  const p = prismaCounts(ax.r.id);
+  return { prisma: p, svg: prisma.svg(p) };
+});
+route('PUT', `/api/reviews/${ID}/prisma`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  const before = prismaExtra(ax.r.id), data = cleanPrismaExtra(c.body || {});
+  tx(() => {
+    db.prepare(`INSERT INTO prisma_extra(review_id,data,updated_at,updated_by) VALUES(?,?,?,?)
+      ON CONFLICT(review_id) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at,updated_by=excluded.updated_by`).run(ax.r.id, JSON.stringify(data), now(), c.user.id);
+    const strip = (x) => x ? { total: x.total, databases: x.databases, registers: x.registers, duplicates: x.duplicates, automation: x.automation, otherRemoved: x.otherRemoved } : null;
+    addLog({ actor: c.user.id, review: ax.r.id, action: 'prisma_numeros', detail: { antes: strip(before), depois: data } });
+  });
+  const p = prismaCounts(ax.r.id);
+  return { prisma: p, svg: prisma.svg(p) };
+});
+route('GET', `/api/reviews/${ID}/export/prisma.svg`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  return { __raw: prisma.svg(prismaCounts(ax.r.id)), type: 'image/svg+xml; charset=utf-8', name: 'prisma-' + fileSafe(ax.r.name) + '.svg' };
+});
+route('GET', `/api/reviews/${ID}/export/prisma.tex`, { auth: true }, (c) => {
+  const ax = access(c.user, Number(c.params[0])); needAdmin(ax);
+  return { __raw: latex.prismaTex(prismaCounts(ax.r.id), now().slice(0, 10)), type: 'application/x-tex; charset=utf-8', name: 'prisma-' + fileSafe(ax.r.name) + '.tex' };
 });
 // Qualquer membro baixa o kit (ou o envia ao Overleaf pelo navegador, com ?para=overleaf).
 route('GET', `/api/reviews/${ID}/export/latex.zip`, { auth: true }, (c) => {

@@ -135,7 +135,7 @@ async function collect(cwd, dataDir, port) {
       const r = { name: d.review.name, stage: d.review.stage, published: !!d.review.published, stages: {}, flow: null };
       for (let s = 1; s <= Math.min(d.review.stage, 2); s++) {
         const arts = (await req(`/api/reviews/${rv.id}/articles?stage=${s}`)).articles;
-        r.stages[s] = { status: Object.fromEntries(arts.map(a => [a.art || a.id, a.status || '(sem)'])), csv: await req(`/api/reviews/${rv.id}/export/decisoes.csv?stage=${s}`) };
+        r.stages[s] = { status: Object.fromEntries(arts.map(a => [a.id, a.status || '(sem)'])), csv: await req(`/api/reviews/${rv.id}/export/decisoes.csv?stage=${s}`) };
       }
       try { r.flow = await req(`/api/reviews/${rv.id}/flow`); } catch { /* versão sem /flow */ }
       reviews[rv.id] = r;
