@@ -480,7 +480,74 @@ function render() {
   const views = { home: viewHome, nova: viewNew, usuarios: viewUsers, triagem: viewTriage, resumo: viewResumo, etapas: viewFlow, log: viewLog, artigos: viewArticles, config: viewConfig, leitor: viewPdf, manual: viewManual };
   if (S.view !== 'leitor') closePdf();
   views[S.view](main);
+  if (FOLD_VIEWS.has(S.view)) foldable(main);
 }
+/* ---------- blocos recolhíveis (Etapas, Configuração e Síntese) ---------- */
+// Cada painel com título (h2.sec) e a etapa em andamento (fstage.now) recolhem ao clicar no título; o estado fica no
+// navegador, por tela e título. Os painéis são redesenhados com put(), então um observador decora os títulos novos.
+const FOLD_VIEWS = new Set(['etapas', 'config', 'resumo']);
+const FOLD_KEY = 'triagem.recolhidos';
+const foldSet = () => { try { return new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]')); } catch { return new Set(); } };
+const foldSave = (set) => { try { localStorage.setItem(FOLD_KEY, JSON.stringify([...set].slice(-300))); } catch { /* sem armazenamento */ } };
+function foldTargets(root) {
+  const out = [];
+  for (const p of root.querySelectorAll('.panel')) {
+    const first = p.firstElementChild, h = first && (first.matches('h2.sec') ? first : first.matches('.sechead') ? first.querySelector(':scope > h2.sec') : null);
+    if (h) out.push([p, h]);
+  }
+  for (const li of root.querySelectorAll('.fstage.now')) { const h = li.querySelector('.fhead h3'); if (h && li.querySelector('.fsteps')) out.push([li, h]); }
+  return out;
+}
+function foldable(main) {
+  const view = S.view, set = foldSet();
+  const keyOf = (h) => view + '|' + (h.dataset.fold || h.textContent.trim());
+  const apply = (box, h, shut) => {
+    box.classList.toggle('shut', shut);
+    const b = h.querySelector(':scope > .fold');
+    if (b) b.setAttribute('aria-expanded', String(!shut));
+  };
+  const decorate = () => {
+    let n = 0;
+    for (const [box, h] of foldTargets(main)) {
+      n++;
+      if (h.querySelector(':scope > .fold')) continue;
+      h.dataset.fold = h.textContent.trim();
+      const b = el('button', { type: 'button', class: 'fold', 'aria-expanded': 'true' }, ...h.childNodes, el('span', { class: 'chev', 'aria-hidden': 'true' }));
+      h.replaceChildren(b);
+      b.addEventListener('click', () => {
+        const k = keyOf(h), s = foldSet(), shut = !box.classList.contains('shut');
+        if (shut) s.add(k); else s.delete(k);
+        foldSave(s); apply(box, h, shut); bar();
+      });
+      apply(box, h, set.has(keyOf(h)));
+    }
+    if (n >= 2 && !main.querySelector('.foldbar')) {
+      const head = main.querySelector(':scope > .pagehead');
+      const fb = el('div', { class: 'foldbar' });
+      if (head) head.after(fb); else main.prepend(fb);
+    }
+    bar();
+  };
+  const all = (shut) => {
+    const s = foldSet();
+    for (const [box, h] of foldTargets(main)) { const k = keyOf(h); if (shut) s.add(k); else s.delete(k); apply(box, h, shut); }
+    foldSave(s); bar();
+  };
+  const bar = () => {
+    const fb = main.querySelector('.foldbar');
+    if (!fb) return;
+    const list = foldTargets(main), shut = list.filter(([b]) => b.classList.contains('shut')).length, sig = shut + '/' + list.length + '/' + LANG;
+    if (fb.dataset.sig === sig) return; // sem isto, redesenhar a barra dispararia o observador de novo, sem fim
+    fb.dataset.sig = sig;
+    put(fb, el('button', { class: 'btn quiet sm', type: 'button', disabled: shut === list.length, onclick: () => all(true) }, 'Recolher todos'),
+      el('button', { class: 'btn quiet sm', type: 'button', disabled: shut === 0, onclick: () => all(false) }, 'Abrir todos'));
+  };
+  let queued = false;
+  new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; if (main.isConnected) decorate(); }); } })
+    .observe(main, { childList: true, subtree: true });
+  decorate();
+}
+
 function banner() {
   let msg, cls = 'banner';
   const pub = S.pub;

@@ -729,6 +729,9 @@ const EN = {
   'Só aparecem as revisões que você administra e que têm chaves guardadas.': 'Only reviews you administer that have stored keys are listed.',
   'Chaves: {p}': 'Keys: {p}', 'Usando as chaves de: {r}': 'Using the keys of: {r}', 'Trocar…': 'Change…', 'Não usar': "Don't use",
   'Copiada da outra revisão': 'Copied from the other review',
+  // blocos recolhíveis
+  'Recolher todos': 'Collapse all',
+  'Abrir todos': 'Expand all',
   // fluxograma PRISMA 2020
   'Fluxograma PRISMA 2020': 'PRISMA 2020 flow diagram',
   'Confere: {a} identificados − {b} removidos antes da triagem = {c}, o mesmo número de registros triados.': 'It adds up: {a} identified − {b} removed before screening = {c}, the same number of records screened.',
