@@ -901,3 +901,17 @@ main.wrap.wide{max-width:1680px}
 .prdbs{display:flex;flex-direction:column;gap:6px;margin-top:6px}
 .prdb{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:6px;align-items:center}
 @media (max-width:600px){.prdb{grid-template-columns:minmax(0,1fr) 90px}.prdb .btn{grid-column:1 / -1;justify-self:start}}
+/* blocos recolhíveis (Etapas, Configuração e Síntese) */
+.fold{all:unset;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;cursor:pointer;border-radius:6px}
+.fold:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.fold .chev{flex:none;width:10px;height:10px;border-right:2px solid var(--ink2);border-bottom:2px solid var(--ink2);transform:rotate(45deg);margin:0 6px 4px;transition:transform .15s var(--ease)}
+.fold[aria-expanded=false] .chev{transform:rotate(-45deg);margin-bottom:0}
+.fold:hover .chev{border-color:var(--ink)}
+.panel.shut{padding-top:14px;padding-bottom:14px}
+.panel.shut > :not(:first-child){display:none}
+.panel.shut > .sechead{margin-bottom:0}
+.panel.shut > .sechead > :not(h2){display:none}
+.panel.shut h2.sec{margin:0}
+.fstage.shut .fsteps{display:none}
+.foldbar{display:flex;justify-content:flex-end;gap:6px;margin:-10px 0 10px}
+.fstage .fhead > div{flex:1;min-width:0}

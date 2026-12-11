@@ -3,6 +3,12 @@
 Versões seguem [SemVer](https://semver.org/lang/pt-BR/). Cada versão tem uma tag `vX.Y.Z` no commit da `main`.
 Fluxo de trabalho (branches, PRs, tags): ver "Versões, branches e deploys" no [README](README.md).
 
+## [1.5.7] — 2026-12-11
+
+- **Blocos recolhíveis** em Etapas, Configuração e Resumo/Síntese: clicar no título de um painel (ou da etapa em
+  andamento) recolhe o bloco, deixando só o título; "Recolher todos" e "Abrir todos" no topo. O estado fica guardado no
+  navegador, por tela e bloco. Funciona pelo teclado (o título é um botão com `aria-expanded`).
+
 ## [1.5.6] — 2026-12-10
 
 - **Papel de quem desempata:** no texto completo (sem fila de desempate), o "Ver como" do administrador, o manual
@@ -174,3 +180,4 @@ Primeira versão estável.
 | 2026-12-10 | 1.5.3 | 0f96154e0d | fluxograma PRISMA 2020 (SVG, PNG, TikZ e kit LaTeX) |
 | — | 1.5.4 | — | só scripts de backup no servidor; a imagem não muda |
 | 2026-12-10 | 1.5.5 | b8432dd6cf | espaço entre as etapas e o fluxograma PRISMA |
+| 2026-12-10 | 1.5.6 | fcdbf9363b | papel de revisor de desempate em todas as etapas |
